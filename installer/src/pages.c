@@ -116,6 +116,35 @@ static void fill_gfx_packages(WMOSApp *a, WMOSOptions *o)
 	wmos_options_add(o, "", text);
 }
 
+/* who can be let in without a password has one */
+static void fill_autologin(WMOSApp *a, WMOSOptions *o)
+{
+	const WMOSUsers *u = &a->cfg.users;
+	int i;
+
+	wmos_options_add(o, "", tr("autologin_nobody"));
+	for (i = 0; i < u->count; i++)
+		if (!u->user[i].later && *u->user[i].login)
+			wmos_options_add(o, u->user[i].login, *u->user[i].name ? u->user[i].name : u->user[i].login);
+}
+
+/* root's password may be that of the first administrator, when it is known now */
+static void fill_root(WMOSApp *a, WMOSOptions *o)
+{
+	const WMOSUsers *u = &a->cfg.users;
+	char text[256];
+	int i;
+
+	wmos_options_add(o, "locked", tr("root_locked"));
+	for (i = 0; i < u->count && !u->user[i].admin; i++)
+		;
+	if (i < u->count && !u->user[i].later) {
+		snprintf(text, sizeof text, "%s %s", tr("root_same"), u->user[i].login);
+		wmos_options_add(o, "same", text);
+	}
+	wmos_options_add(o, "password", tr("root_own"));
+}
+
 #define ON_OFF NULL, NULL
 
 static const WMOSField language_fields[] = {
@@ -181,14 +210,10 @@ static const WMOSField network_fields[] = {
 	{ FieldSwitch, "multilib", "multilib", NULL, NULL, is_64 },
 	{ FieldChoice, "fonts", "fonts", "basic:fonts_basic|emoji:fonts_emoji|all:fonts_all", NULL, NULL },
 };
-static const WMOSField user_fields[] = {
+static const WMOSField computer_fields[] = {
 	{ FieldText, "hostname", "hostname", NULL, NULL, NULL },
-	{ FieldText, "username", "username", NULL, NULL, NULL },
-	{ FieldSecret, "user_password", "user_password", NULL, NULL, NULL },
-	{ FieldSecret, "user_confirm", "confirm", NULL, NULL, NULL },
-	{ FieldSwitch, "user_is_admin", "user_admin", ON_OFF, NULL },
-	{ FieldSwitch, "autologin", "autologin", ON_OFF, NULL },
-	{ FieldChoice, "root_mode", "root_mode", "locked:root_locked|same:root_same|password:root_own", NULL, NULL },
+	{ FieldChoice, "autologin", "autologin", NULL, fill_autologin, NULL },
+	{ FieldChoice, "root_mode", "root_mode", NULL, fill_root, NULL },
 	{ FieldSecret, "root_password", "root_password", NULL, NULL, root_password },
 	{ FieldSecret, "root_confirm", "confirm", NULL, NULL, root_password },
 };
@@ -202,26 +227,17 @@ static const char *check_storage(WMOSApp *a)
 	return strcmp(wmos_get(&a->cfg, "luks_password"), a->luks_confirm) ? tr("password_mismatch") : NULL;
 }
 
-static const char *check_user(WMOSApp *a)
+static const char *check_computer(WMOSApp *a)
 {
-	const char *u = wmos_get(&a->cfg, "username");
-
 	if (!hostname_valid(wmos_get(&a->cfg, "hostname")))
 		return tr("bad_hostname");
-	if (!(*u >= 'a' && *u <= 'z') || strlen(u) > 32 ||
-	    strspn(u, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(u) || strcmp(u, "root") == 0)
-		return tr("bad_username");
-	if (strlen(wmos_get(&a->cfg, "user_password")) < 4)
-		return tr("short_password");
-	if (strcmp(wmos_get(&a->cfg, "user_password"), a->user_confirm))
-		return tr("password_mismatch");
 	if (root_password(a)) {
 		if (strlen(wmos_get(&a->cfg, "root_password")) < 4)
 			return tr("short_password");
 		if (strcmp(wmos_get(&a->cfg, "root_password"), a->root_confirm))
 			return tr("password_mismatch");
 	}
-	if (wmos_is(&a->cfg, "root_mode", "locked") && !wmos_on(&a->cfg, "user_is_admin"))
+	if (wmos_is(&a->cfg, "root_mode", "locked") && !users_have_admin(&a->cfg.users))
 		return tr("no_admin");
 	return NULL;
 }
@@ -236,7 +252,8 @@ const WMOSPage wmos_pages[] = {
 	 PAGE(memory, NULL), PAGE(boot, NULL),
 	PAGE(hardware, NULL), PAGE(network, NULL),
 	{ "software", NULL, 0, NULL, wmos_software_build, wmos_software_close, wmos_software_summary },
-	PAGE(user, check_user),
+	{ "users", NULL, 0, wmos_users_check, wmos_users_build, wmos_users_close, wmos_users_summary },
+	PAGE(computer, check_computer),
 	{ "review", NULL, 0, NULL, NULL, NULL, NULL },
 };
 const int wmos_page_count = COUNT(wmos_pages);
@@ -246,8 +263,6 @@ static char *own_value(WMOSApp *app, const char *key)
 {
 	if (strcmp(key, "luks_confirm") == 0)
 		return app->luks_confirm;
-	if (strcmp(key, "user_confirm") == 0)
-		return app->user_confirm;
 	if (strcmp(key, "root_confirm") == 0)
 		return app->root_confirm;
 	return NULL;

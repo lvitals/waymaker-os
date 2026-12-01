@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include "config.h"
+#include "json.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,8 +24,8 @@ static const char *const defaults[][2] = {
 	{ "gfx_driver", "auto" }, { "microcode", "auto" }, { "firmware", "full" }, { "bluetooth", "auto" },
 	{ "audio", "pipewire" }, { "printing", "false" }, { "power", "true" }, { "firewall", "none" },
 	{ "network_mode", "networkmanager" }, { "fonts", "basic" },
-	{ "hostname", "" }, { "username", "user" }, { "user_password", "" },
-	{ "root_mode", "locked" }, { "root_password", "" }, { "user_is_admin", "true" }, { "autologin", "false" },
+	{ "hostname", "" },
+	{ "root_mode", "locked" }, { "root_password", "" }, { "autologin", "" },
 	{ "packages", "" }, { "desktop", "waymaker" }
 };
 
@@ -42,6 +44,7 @@ void wmos_config_init(WMOSConfig *cfg)
 	size_t i;
 
 	memset(cfg, 0, sizeof *cfg);
+	users_init(&cfg->users);
 	for (i = 0; i < sizeof defaults / sizeof defaults[0]; i++) {
 		cfg->entries[cfg->count].key = defaults[i][0];
 		snprintf(cfg->entries[cfg->count++].value, WMOS_VALUE, "%s", defaults[i][1]);
@@ -59,8 +62,16 @@ void wmos_set(WMOSConfig *cfg, const char *key, const char *value)
 {
 	WMOSEntry *e = find(cfg, key);
 
-	if (e && value != e->value)
-		snprintf(e->value, WMOS_VALUE, "%s", value ? value : "");
+	size_t n;
+
+	if (!e)
+		return;
+	n = value ? strlen(value) : 0;
+	if (n >= WMOS_VALUE)
+		n = WMOS_VALUE - 1;
+	/* the value may be the one it has */
+	memmove(e->value, value ? value : "", n);
+	e->value[n] = '\0';
 }
 
 int wmos_is(const WMOSConfig *cfg, const char *key, const char *value)
@@ -73,10 +84,45 @@ int wmos_on(const WMOSConfig *cfg, const char *key)
 	return wmos_is(cfg, key, "true");
 }
 
+static void write_string(FILE *fp, const char *s)
+{
+	fputc('"', fp);
+	for (; *s; s++) {
+		if (*s == '"' || *s == '\\')
+			fputc('\\', fp);
+		if ((unsigned char)*s < 0x20)
+			fprintf(fp, "\\u%04x", (unsigned char)*s);
+		else
+			fputc(*s, fp);
+	}
+	fputc('"', fp);
+}
+
+static void write_users(FILE *fp, const WMOSUsers *users)
+{
+	int i;
+
+	fputs("  \"users\": [", fp);
+	for (i = 0; i < users->count; i++) {
+		const WMOSUser *u = &users->user[i];
+
+		fputs(i ? ",\n    { \"login\": " : "\n    { \"login\": ", fp);
+		write_string(fp, u->login);
+		fputs(", \"name\": ", fp);
+		write_string(fp, u->name);
+		fputs(", \"face\": ", fp);
+		write_string(fp, u->face);
+		fprintf(fp, ", \"admin\": %s, \"password_at_first_login\": %s, \"password\": ", u->admin ? "true" : "false",
+			u->later ? "true" : "false");
+		write_string(fp, u->later ? "" : u->password);
+		fputs(" }", fp);
+	}
+	fputs("\n  ]\n", fp);
+}
+
 int wmos_config_write(const WMOSConfig *cfg, int fd)
 {
 	FILE *fp = fdopen(fd, "w");
-	const char *s;
 	int i, bad;
 
 	if (!fp) {
@@ -90,22 +136,13 @@ int wmos_config_write(const WMOSConfig *cfg, int fd)
 
 		fprintf(fp, "  \"%s\": ", cfg->entries[i].key);
 		/* a password may be the word "true": secrets are always strings */
-		if (literal && !strstr(cfg->entries[i].key, "password")) {
+		if (literal && !strstr(cfg->entries[i].key, "password"))
 			fputs(v, fp);
-		} else {
-			fputc('"', fp);
-			for (s = v; *s; s++) {
-				if (*s == '"' || *s == '\\')
-					fputc('\\', fp);
-				if ((unsigned char)*s < 0x20)
-					fprintf(fp, "\\u%04x", (unsigned char)*s);
-				else
-					fputc(*s, fp);
-			}
-			fputc('"', fp);
-		}
-		fputs(i + 1 < cfg->count ? ",\n" : "\n", fp);
+		else
+			write_string(fp, v);
+		fputs(",\n", fp);
 	}
+	write_users(fp, &cfg->users);
 	fputs("}\n", fp);
 	bad = ferror(fp);
 	return fclose(fp) != 0 || bad ? -1 : 0;
@@ -118,42 +155,58 @@ int wmos_config_save_json(const WMOSConfig *cfg, const char *path)
 	return fd < 0 ? -1 : wmos_config_write(cfg, fd);
 }
 
+static void read_users(WMOSUsers *users, const JsonValue *list)
+{
+	const JsonValue *v;
+
+	users->count = 0;
+	for (v = list->child; v; v = v->next) {
+		int i = users_add(users);
+		WMOSUser *u;
+
+		if (i < 0)
+			return;
+		u = &users->user[i];
+		snprintf(u->login, sizeof u->login, "%s", json_text(v, "login"));
+		snprintf(u->name, sizeof u->name, "%s", json_text(v, "name"));
+		snprintf(u->face, sizeof u->face, "%s", json_text(v, "face"));
+		snprintf(u->password, sizeof u->password, "%s", json_text(v, "password"));
+		memcpy(u->again, u->password, sizeof u->again);
+		u->admin = strcmp(json_text(v, "admin"), "true") == 0;
+		u->later = strcmp(json_text(v, "password_at_first_login"), "true") == 0;
+		u->own_login = 1;
+	}
+	if (!users->count)
+		users_init(users);
+}
+
 int wmos_config_load_json(WMOSConfig *cfg, const char *path)
 {
-	static char buf[262144];
-	char pattern[96];
+	static char text[262144];
 	FILE *fp = fopen(path, "r");
+	const JsonValue *users, *entry;
+	JsonValue *root;
 	size_t n;
 	int i;
 
 	if (!fp)
 		return -1;
-	n = fread(buf, 1, sizeof buf - 1, fp);
+	n = fread(text, 1, sizeof text - 1, fp);
 	fclose(fp);
-	buf[n] = '\0';
-	for (i = 0; i < cfg->count; i++) {
-		char value[WMOS_VALUE];
-		size_t len = 0;
-		const char *p;
-
-		snprintf(pattern, sizeof pattern, "\"%s\":", cfg->entries[i].key);
-		p = strstr(buf, pattern);
-		if (!p)
-			continue;
-		p += strlen(pattern);
-		p += strspn(p, " \t");
-		if (*p == '"') {
-			for (p++; *p && *p != '"' && len + 1 < sizeof value; p++) {
-				if (*p == '\\' && p[1])
-					p++;
-				value[len++] = *p;
-			}
-		} else {
-			while (*p && !strchr(",}\n ", *p) && len + 1 < sizeof value)
-				value[len++] = *p++;
-		}
-		value[len] = '\0';
-		wmos_set(cfg, cfg->entries[i].key, value);
+	text[n] = '\0';
+	root = json_parse(text);
+	memset(text, 0, n);
+	if (!root || root->kind != JsonObject) {
+		json_free(root);
+		errno = EINVAL;
+		return -1;
 	}
+	for (i = 0; i < cfg->count; i++)
+		if ((entry = json_get(root, cfg->entries[i].key)) != NULL)
+			wmos_set(cfg, cfg->entries[i].key, json_text(root, cfg->entries[i].key));
+	users = json_get(root, "users");
+	if (users && users->kind == JsonArray)
+		read_users(&cfg->users, users);
+	json_free(root);
 	return 0;
 }

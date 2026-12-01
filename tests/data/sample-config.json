@@ -13,11 +13,17 @@
   "kernel": "linux-lts",
   "hostname": "waymaker",
   "root_password": "waymaker",
-  "username": "user",
-  "user_password": "waymaker",
-  "user_is_admin": true,
   "network_mode": "networkmanager",
   "ntp": "on",
   "desktop": "waymaker",
-  "extra_packages": ""
+  "extra_packages": "",
+  "users": [
+    {
+      "login": "user",
+      "name": "User",
+      "face": "star",
+      "admin": true,
+      "password": "waymaker"
+    }
+  ]
 }

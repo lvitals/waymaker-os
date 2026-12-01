@@ -1,7 +1,9 @@
-/* Install configuration: named values, saved as a flat JSON object.
+/* Install configuration: named values and the users, saved as a JSON object.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef WMOS_CONFIG_H
 #define WMOS_CONFIG_H
+
+#include "users.h"
 
 enum { WMOS_VALUE = 4096, WMOS_MAX_KEYS = 64 };
 
@@ -13,6 +15,7 @@ typedef struct {
 typedef struct {
 	WMOSEntry entries[WMOS_MAX_KEYS];
 	int count;
+	WMOSUsers users;
 } WMOSConfig;
 
 void wmos_config_init(WMOSConfig *cfg);

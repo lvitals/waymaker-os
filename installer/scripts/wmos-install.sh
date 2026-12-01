@@ -90,17 +90,56 @@ XKB_OPTIONS="$(one_of xkb_options '' '[A-Za-z0-9_:,+-]*')"
 PACKAGES="$(one_of packages '' '([A-Za-z0-9@._+-]+( [A-Za-z0-9@._+-]+)*)?')"
 TIMEZONE="$(one_of timezone UTC '[A-Za-z0-9_/+-]+')"
 NAME="$(one_of hostname waymaker '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?')"
-USERNAME="$(one_of username user '[a-z][a-z0-9_-]{0,31}')"
-USER_PW="$(get user_password)"
+AUTOLOGIN="$(one_of autologin '' '([a-z][a-z0-9_-]{0,31})?')"
 ROOT_PW="$(get root_password)"
 LUKS_PW="$(get luks_password)"
 # Not offered by the interface: unattended installs and tests (a serial console).
 KERNEL_PARAMS="$(one_of kernel_params '' '[A-Za-z0-9=,._ -]*')"
 
-[[ "$USERNAME" != root ]] || die "Invalid username"
-[[ -n "$USER_PW" ]] || die "user_password is empty"
-[[ "$ROOT_MODE" != password || -n "$ROOT_PW" ]] || die "root_password is empty"
-[[ "$ROOT_MODE" != locked ]] || on user_is_admin true || die "With root locked the user must be an administrator"
+# --- the users: what is of each one at the same index of every list ---
+LOGINS=() NAMES=() FACES=() ADMINS=() LATERS=() PASSWORDS=()
+user_field() { jq -r --argjson i "$1" --arg k "$2" '.users[$i][$k] // "" | tostring' <<<"$JSON"; }
+read_users() {
+	local i count login name
+	local -A seen=()
+	count="$(jq -r 'if (.users | type) == "array" then .users | length else 0 end' <<<"$JSON")"
+	(( count > 0 )) || die "There are no users"
+	(( count <= 16 )) || die "Too many users"
+	for ((i = 0; i < count; i++)); do
+		login="$(user_field "$i" login)"
+		name="$(user_field "$i" name)"
+		[[ "$login" =~ ^[a-z][a-z0-9_-]{0,31}$ && "$login" != root ]] || die "Invalid login name: $login"
+		[[ -z "${seen[$login]:-}" ]] || die "Two users named $login"
+		seen[$login]=1
+		[[ ! "$name" =~ [:,=[:cntrl:]] && "${#name}" -le 127 ]] || die "Invalid full name of $login"
+		[[ "$(user_field "$i" face)" =~ ^[a-z]*$ ]] || die "Invalid picture of $login"
+		LOGINS+=("$login")
+		NAMES+=("$name")
+		FACES+=("$(user_field "$i" face)")
+		ADMINS+=("$(user_field "$i" admin)")
+		LATERS+=("$(user_field "$i" password_at_first_login)")
+		PASSWORDS+=("$(user_field "$i" password)")
+		[[ "${LATERS[i]}" == true || -n "${PASSWORDS[i]}" ]] || die "$login has no password"
+	done
+}
+read_users
+# the first administrator: -1 when there is none
+ADMIN=-1
+for i in "${!LOGINS[@]}"; do
+	if [[ "${ADMINS[i]}" == true ]]; then ADMIN="$i"; break; fi
+done
+case "$ROOT_MODE" in
+	locked) (( ADMIN >= 0 )) || die "With root locked some user must be an administrator" ;;
+	same) (( ADMIN >= 0 )) && [[ "${LATERS[ADMIN]}" != true ]] || die "There is no administrator's password to give root" ;;
+	password) [[ -n "$ROOT_PW" ]] || die "root_password is empty" ;;
+esac
+if [[ -n "$AUTOLOGIN" ]]; then
+	known=0
+	for i in "${!LOGINS[@]}"; do
+		if [[ "${LOGINS[i]}" == "$AUTOLOGIN" && "${LATERS[i]}" != true ]]; then known=1; fi
+	done
+	(( known )) || die "$AUTOLOGIN cannot log in automatically"
+fi
 if on encrypt; then [[ -n "$LUKS_PW" ]] || die "luks_password is empty"; fi
 if [[ "$ARCH" == i686 ]]; then
 	[[ "$KERNEL" =~ ^linux(-lts)?$ ]] || die "$KERNEL does not exist for i686"
@@ -526,16 +565,45 @@ cp -a "$SHARE/repo" "$TARGET$SHARE/"
 
 # --- users ---
 progress 84 stage_users
-in_target useradd -m -U -s /bin/bash "$USERNAME"
-printf '%s:%s\n' "$USERNAME" "$USER_PW" | in_target chpasswd
-if on user_is_admin true; then
-	in_target usermod -aG wheel "$USERNAME"
+# The picture where login screens read it before anybody logs in, and in the home.
+set_face() {
+	local login="$1" face="$2" service="$TARGET/var/lib/AccountsService" png
+	png="$(mktemp --suffix=.png)"
+	if ! wmos-installer --face "$face" "$png"; then
+		rm -f "$png"
+		log "The picture $face of $login could not be made"
+		return 0
+	fi
+	install -d -m 775 "$service/icons"
+	install -d -m 700 "$service/users"
+	install -m 644 "$png" "$service/icons/$login"
+	printf '[User]\nIcon=/var/lib/AccountsService/icons/%s\nSystemAccount=false\n' "$login" >"$service/users/$login"
+	chmod 600 "$service/users/$login"
+	install -m 644 "$png" "$TARGET/home/$login/.face"
+	in_target chown "$login:$login" "/home/$login/.face"
+	rm -f "$png"
+}
+add_user() {
+	local i="$1" login="${LOGINS[$1]}"
+	in_target useradd -m -U -c "${NAMES[i]}" -s /bin/bash "$login"
+	if [[ "${LATERS[i]}" == true ]]; then
+		# no password, and one that has expired: the first login asks for a new one
+		in_target passwd -d "$login"
+		in_target chage -d 0 "$login"
+	else
+		printf '%s:%s\n' "$login" "${PASSWORDS[i]}" | in_target chpasswd
+	fi
+	if [[ "${ADMINS[i]}" == true ]]; then in_target usermod -aG wheel "$login"; fi
+	if [[ -n "${FACES[i]}" ]]; then set_face "$login" "${FACES[i]}"; fi
+}
+for i in "${!LOGINS[@]}"; do add_user "$i"; done
+if (( ADMIN >= 0 )); then
 	printf '%%wheel ALL=(ALL:ALL) ALL\n' >"$TARGET/etc/sudoers.d/wheel"
 	chmod 440 "$TARGET/etc/sudoers.d/wheel"
 fi
 case "$ROOT_MODE" in
 	locked)   in_target passwd -l root ;;
-	same)     printf 'root:%s\n' "$USER_PW" | in_target chpasswd ;;
+	same)     printf 'root:%s\n' "${PASSWORDS[ADMIN]}" | in_target chpasswd ;;
 	password) printf 'root:%s\n' "$ROOT_PW" | in_target chpasswd ;;
 esac
 
@@ -566,8 +634,8 @@ if [[ -f "$TARGET/usr/lib/systemd/system/wdm.service" ]]; then
 	enable wdm.service
 	in_target systemctl set-default graphical.target
 fi
-if on autologin; then
-	sed -i "s/AutomaticLoginEnable = NO;/AutomaticLoginEnable = YES;\n  AutomaticLogin = \"$USERNAME\";/" \
+if [[ -n "$AUTOLOGIN" ]]; then
+	sed -i "s/AutomaticLoginEnable = NO;/AutomaticLoginEnable = YES;\n  AutomaticLogin = \"$AUTOLOGIN\";/" \
 		"$TARGET/etc/xdg/waymaker/WDM"
 fi
 

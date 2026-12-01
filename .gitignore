@@ -32,3 +32,4 @@ core
 installer/test_ui
 installer/test_net
 installer/test_disks
+installer/test_users

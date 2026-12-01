@@ -22,7 +22,7 @@
 #define SIDE_ICON 72
 #define ASK_WAIT_MS 1000
 #define STEP_TOP 124
-#define STEP_HEIGHT 32
+#define STEP_HEIGHT 28
 #define MARK 20
 
 static void show_page(WMOSApp *app);

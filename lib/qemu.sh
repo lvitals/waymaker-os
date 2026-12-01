@@ -203,7 +203,9 @@ qemu_test_install() {
 		disk_device: "/dev/vda", disk_mode: "erase", filesystem: $fs, bootloader: $boot,
 		kernel: "linux-lts", mirror_region: $region, parallel_downloads: "8",
 		locale: "pt_BR.UTF-8", keymap: "br-abnt2", timezone: "America/Sao_Paulo", hostname: "wmos-test",
-		username: "tester", user_password: "waymaker-test", swap_zram: true, boot_timeout: "0",
+		users: [
+			{ login: "tester", name: "Pessoa de Teste", face: "star", admin: true, password: "waymaker-test" },
+			{ login: "depois", name: "Senha Depois", face: "leaf", admin: false, password_at_first_login: true }], swap_zram: true, boot_timeout: "0",
 		kernel_params: "console=tty0 console=ttyS0,115200" }' >"$dir/config.json" || die "jq failed"
 	extract_iso_kernel "$arch" "$iso"
 	common=(-machine q35,accel=kvm:tcg -cpu max -m "${WMOS_TEST_MEMORY:-2048}" -smp "${WMOS_TEST_CPUS:-2}"

@@ -37,7 +37,7 @@ chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.
 run install_script test -x installer/scripts/wmos-install.sh
 run install_help installer/scripts/wmos-install.sh --help
 run config_defaults bash -c '
-  python - <<PY
+  python3 - <<PY
 import re, pathlib
 c = pathlib.Path("installer/src/config.c").read_text()
 assert "linux-lts" in c
@@ -88,10 +88,37 @@ run build_lock bash -c '
 # The backend refuses what would break an install before touching a disk.
 cfg_check() { printf '%s' "$1" >/tmp/wmos-cfg-check.json; installer/scripts/wmos-install.sh --check --config /tmp/wmos-cfg-check.json; }
 export -f cfg_check
-run config_ok bash -c 'cfg_check "{\"user_password\":\"abcd\"}"'
-run config_no_password bash -c '! cfg_check "{}"'
-run config_bad_value bash -c '! cfg_check "{\"user_password\":\"abcd\",\"filesystem\":\"ntfs; rm\"}"'
-run config_root_user bash -c '! cfg_check "{\"user_password\":\"abcd\",\"username\":\"root\"}"'
+export U='"users":[{"login":"ana","name":"Ana Maria","face":"star","admin":true,"password":"abcd"}]'
+run config_ok bash -c 'cfg_check "{$U}"'
+run config_no_users bash -c '! cfg_check "{}" && ! cfg_check "{\"users\":[]}" && ! cfg_check "{\"users\":\"ana\"}"'
+run config_bad_value bash -c '! cfg_check "{$U,\"filesystem\":\"ntfs; rm\"}"'
+# every user is checked before a disk is touched; what is refused says why
+users_refused() {
+	local r=0 users want out
+	while IFS='|' read -r want users; do
+		out="$(cfg_check "{\"users\":[$users]}" 2>&1)" && { echo "accepted: $users" >&2; r=1; }
+		grep -q "$want" <<<"$out" || { echo "$users: $out" >&2; r=1; }
+	done <<'EOF'
+Invalid login|{"login":"root","admin":true,"password":"abcd"}
+Invalid login|{"login":"Ana","admin":true,"password":"abcd"}
+Invalid login|{"login":"a;reboot","admin":true,"password":"abcd"}
+Invalid login|{"login":"","admin":true,"password":"abcd"}
+Two users|{"login":"ana","admin":true,"password":"abcd"},{"login":"ana","password":"abcd"}
+no password|{"login":"ana","admin":true}
+Invalid full name|{"login":"ana","name":"a:b","admin":true,"password":"abcd"}
+Invalid full name|{"login":"ana","name":"a\nb","admin":true,"password":"abcd"}
+Invalid picture|{"login":"ana","face":"../x","admin":true,"password":"abcd"}
+administrator|{"login":"ana","admin":false,"password":"abcd"}
+EOF
+	return $r
+}
+export -f users_refused
+run users_refused bash -c users_refused
+run users_later bash -c 'cfg_check "{\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
+run users_later_root bash -c '! cfg_check "{\"root_mode\":\"same\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
+run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_check "{\"autologin\":\"bia\",$U}"
+	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
+run faces bash -c 'n=0; for f in installer/data/faces/*.svg; do python3 -c "import sys, xml.dom.minidom as m; m.parse(sys.argv[1])" "$f" || exit 1; n=$((n+1)); [[ "$(basename "$f" .svg)" =~ ^[a-z]+$ ]] || exit 1; done; [[ $n -ge 12 ]]'
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
 run i686_pkgbuilds bash -c 'bash -n target/i686/wlroots0.20/PKGBUILD && bash -n target/i686/libdisplay-info/PKGBUILD'
 
@@ -179,8 +206,6 @@ PAC
 }
 run download_stall download_stall
 
-run net_units make -s -C installer LIBWINGS_INC="$ROOT/vendor/waymaker/libwings/include" \
-	LIBWINGS_LIB="$ROOT/vendor/waymaker/libwings" check_net
 
 # Names, descriptions and categories come from the catalog, in the language asked for.
 packages_list() {
@@ -203,8 +228,6 @@ packages_list() {
 }
 run packages_list bash -c "$(declare -f packages_list); packages_list"
 
-run disks_model make -s -C installer LIBWINGS_INC="$ROOT/vendor/waymaker/libwings/include" \
-	LIBWINGS_LIB="$ROOT/vendor/waymaker/libwings" check_disks
 run disks_script bash -n installer/scripts/wmos-disks.sh
 # What tools say never passes for a partition: the result has an output of its own, and is checked.
 disks_output() {
@@ -288,6 +311,12 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 	run build_installer make -C installer \
 		LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
 		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" all
+	run net_units make -s -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
+		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" check_net
+	run disks_model make -s -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
+		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" check_disks
+	run users_model make -s -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
+		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" check_users
 	run dump_config installer/wmos-installer --dump-config /tmp/wmos-cfg.json --lang en
 	run build_test_ui make -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
 		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" test_ui
@@ -307,10 +336,14 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 		export WMOS_DISKS_SCAN="$PWD/tests/data/disks.tsv" TEST_ONLINE_FILE="$d/online" WMOS_MIRRORLIST_FILE="$d/mirrorlist"
 		export PATH="$d/bin:$PATH"; WMOS_FAKE_DISKS="$d/disks" WMOS_INSTALL_SCRIPT="$d/i" timeout 60 installer/test_ui >&2 || exit 1
 		sleep 1; [[ ! -e "$d/rebooted" ]]'
+	run face_png bash -c 'f="$(mktemp)"; installer/wmos-installer --face star "$f" && [[ "$(head -c 4 "$f" | tail -c 3)" == PNG ]] || exit 1
+		! installer/wmos-installer --face ../star "$f" && ! installer/wmos-installer --face nothing "$f"; r=$?; rm -f "$f"; exit $r'
 	run list_langs installer/wmos-installer --list-langs
 	run load_config bash -c 'installer/wmos-installer --load-config /tmp/wmos-cfg.json --dump-config /tmp/wmos-cfg2.json >/dev/null'
 else
-	echo "TEST: build_installer ... SKIP (libwings not built yet)"
+	echo "TEST: build_installer ... SKIP (libwings not built yet: ./waymaker-os.sh --build-installer)"
+	# where it was prepared, what is not tested is a failure
+	if [[ -n "${WMOS_REQUIRE_LIBWINGS:-}" ]]; then fail=$((fail + 1)); fi
 fi
 
 # QEMU binary presence (functional boot is --test-qemu)

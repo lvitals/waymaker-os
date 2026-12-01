@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
 #include "config.h"
+#include "faces.h"
 #include "i18n.h"
 
 #include <WINGs/WBackend.h>
@@ -20,6 +21,7 @@ static void usage(const char *argv0)
 		"  --load-config <path>    Load config JSON before showing UI\n"
 		"  --list-langs            List available UI languages\n"
 		"  --snapshot <page> <png> Render a page to an image and exit\n"
+		"  --face <name> <png>     Write a picture of the users as an image and exit\n"
 		"  --headless              Use headless backend (CI / snapshots)\n"
 		"  -h, --help              Show help\n",
 		argv0);
@@ -50,6 +52,8 @@ int main(int argc, char **argv)
 			page = argv[++i];
 			snapshot = argv[++i];
 			headless = 1;
+		} else if (strcmp(argv[i], "--face") == 0 && i + 2 < argc) {
+			return face_save(argv[i + 1], argv[i + 2]) ? 0 : 1;
 		} else if (strcmp(argv[i], "--list-langs") == 0) {
 			list_langs = 1;
 		} else if (strcmp(argv[i], "--headless") == 0) {

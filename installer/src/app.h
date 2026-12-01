@@ -57,7 +57,7 @@ struct WMOSApp {
 	WMPixmap *icon;
 	WMButton *quit, *back, *next;
 	WMOSConfig cfg;
-	char luks_confirm[WMOS_VALUE], user_confirm[WMOS_VALUE], root_confirm[WMOS_VALUE];
+	char luks_confirm[WMOS_VALUE], root_confirm[WMOS_VALUE];
 	char zone_region[64];
 	WMOSRow rows[WMOS_MAX_ROWS];
 	int row_count;
@@ -116,6 +116,12 @@ void wmos_disk_close(WMOSApp *app);
 const char *wmos_disk_check(WMOSApp *app);
 void wmos_disk_summary(WMOSApp *app, char *buf, size_t size);
 int wmos_disk_field(WMTextField *t);
+/* users_page.c */
+void wmos_users_build(WMOSApp *app, WMBox *box);
+void wmos_users_close(WMOSApp *app);
+const char *wmos_users_check(WMOSApp *app);
+int wmos_users_is_name(const void *widget);
+void wmos_users_summary(WMOSApp *app, char *buf, size_t size);
 /* software_page.c */
 void wmos_software_build(WMOSApp *app, WMBox *box);
 void wmos_software_close(WMOSApp *app);

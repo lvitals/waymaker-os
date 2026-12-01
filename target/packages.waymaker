@@ -27,6 +27,7 @@ mesa
 seatd
 libsodium
 xorg-xwayland
+accountsservice
 xdg-user-dirs
 xdg-utils
 git

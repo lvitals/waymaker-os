@@ -6,6 +6,7 @@
 #include "../installer/src/disks.h"
 #include "../installer/src/net.h"
 #include "../installer/src/software.h"
+#include "../installer/src/users.h"
 
 #include <WINGs/WBackend.h>
 
@@ -229,28 +230,50 @@ int main(int argc, char **argv)
 		software_remove(&app.cfg, software()->added[0]);
 		check(wmos_is(&app.cfg, "packages", "firefox") && software()->added_count == 1, "and taken away");
 	}
-	for (i = 0; i < 2 && strcmp(here(), "user"); i++)
+	for (i = 0; i < 2 && strcmp(here(), "users"); i++)
 		go_on();
-	check(strcmp(here(), "user") == 0, "reaches the user page");
-	go_on();
-	check(strcmp(here(), "user") == 0, "an empty password does not go on");
+	check(strcmp(here(), "users") == 0, "reaches the users");
 	check(strstr(wmos_get(&app.cfg, "partition_plan"), "resize /dev/sda 3 ntfs") != NULL &&
 	      wmos_is(&app.cfg, "disk_device", "/dev/sda"), "the plan is kept");
+	go_on();
+	check(strcmp(here(), "users") == 0, "a user without a name does not go on");
+	/* as a person: the full name makes the login */
+	WMSetFocusToWidget(app.next);
+	for (i = 0; i < 40 && !(WMGetFocusedView(app.win) && wmos_users_is_name(WMWidgetOfView(WMGetFocusedView(app.win)))); i++)
+		key(WK_Tab, "\t");
+	key('A', "A");
+	key('n', "n");
+	key('a', "a");
+	key(' ', " ");
+	key('B', "B");
+	check(strcmp(app.cfg.users.user[0].name, "Ana B") == 0 && strcmp(app.cfg.users.user[0].login, "ana") == 0,
+	      "the full name suggests the login");
+	go_on();
+	check(strcmp(here(), "users") == 0, "a user without a password does not go on");
+	app.cfg.users.user[0].later = 1;
+	go_on();
+	check(strcmp(here(), "computer") == 0, "unless it is chosen at the first login");
+	check(app.rows[1].options.count == 1 && app.rows[2].options.count == 2,
+	      "who has no password yet is not let in by itself, nor gives root's");
+	app.cfg.users.user[0].later = 0;
+	strcpy(app.cfg.users.user[0].password, "secret");
+	strcpy(app.cfg.users.user[0].again, "other");
+	check(wmos_users_check(&app) != NULL, "passwords that differ are refused");
+	strcpy(app.cfg.users.user[0].again, "secret");
+	check(users_add(&app.cfg.users) == 1, "another user");
+	strcpy(app.cfg.users.user[1].login, "bia");
+	app.cfg.users.user[1].later = 1;
+	check(wmos_users_check(&app) == NULL, "two users");
+	wmos_rebuild_later(&app);
+	settle(6);
+	check(app.rows[1].options.count == 2 && app.rows[2].options.count == 3, "who has a password can");
 	check(*wmos_get(&app.cfg, "hostname") && widget("hostname"), "a name for the computer is suggested");
-	WMSetTextFieldText(widget("user_password"), "secret");
-	WMSetTextFieldText(widget("user_confirm"), "secret");
 	WMSetTextFieldText(widget("hostname"), "my computer");
 	go_on();
-	check(strcmp(here(), "user") == 0, "a name with a space does not go on");
+	check(strcmp(here(), "computer") == 0, "a name with a space does not go on");
 	WMSetTextFieldText(widget("hostname"), "Ideapad-42");
-	WMSetTextFieldText(widget("user_password"), "");
 	if (failures)
 		return 1;
-	WMSetTextFieldText(widget("user_password"), "secret");
-	WMSetTextFieldText(widget("user_confirm"), "other");
-	go_on();
-	check(strcmp(here(), "user") == 0, "passwords that differ do not go on");
-	WMSetTextFieldText(widget("user_confirm"), "secret");
 	go_on();
 	check(strcmp(here(), "review") == 0, "reaches the review");
 	check(wmos_is(&app.cfg, "hostname", "ideapad-42"), "the name typed is kept, in lower case");

@@ -9,11 +9,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install QEMU tools
+      - name: Install the tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 python3
-      - name: Run smoke tests
+          sudo apt-get install -y build-essential git curl jq gzip libarchive-tools python3 \
+            qemu-system-x86 qemu-utils xkb-data systemd
+      # The installer is built with Waymaker's libwings. While that repository is private this
+      # needs a token that can read it, as the secret WAYMAKER_TOKEN of this one.
+      - name: Get Waymaker
+        id: waymaker
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: lvitals/waymaker
+          path: vendor/waymaker
+          token: ${{ secrets.WAYMAKER_TOKEN || github.token }}
+      - name: Build libwings and the installer
+        if: steps.waymaker.outcome == 'success'
+        run: |
+          chmod +x waymaker-os.sh
+          ./waymaker-os.sh --build-installer
+          echo WMOS_REQUIRE_LIBWINGS=1 >>"$GITHUB_ENV"
+      - name: Say what is not tested
+        if: steps.waymaker.outcome != 'success'
+        run: |
+          rm -rf vendor/waymaker
+          echo "::warning::Waymaker could not be read: the installer is not built nor tested. Make it public, or set the secret WAYMAKER_TOKEN."
+      - name: Run the tests
         run: |
           chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh profile/airootfs/usr/bin/*
           ./waymaker-os.sh --test
