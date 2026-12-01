@@ -1,0 +1,8 @@
+#!/bin/sh
+# pacman's answers, for the tests.
+case "$*" in
+*-Ss*) printf 'extra/firefox 1.0-1\n    Fast browser\nextra/gimp 3.0-1\n    Image editor\nextra/libgimp 3.0-1 (grp)\n    Library of GIMP\nextra/htop 3-1\n    Process viewer\n' ;;
+*-Sg*) echo gnome ;;
+*-Sp*missing*) echo 'error: target not found: missing' >&2; exit 1 ;;
+*-Sp*) i=0; while [ $i -lt 41 ]; do echo "p$i 0"; i=$((i + 1)); done; echo 'last 1048576' ;;
+esac

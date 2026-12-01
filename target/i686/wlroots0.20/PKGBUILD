@@ -1,0 +1,28 @@
+# Arch Linux 32 ships 0.16; Waymaker needs 0.20. GLES2 and pixman renderers only:
+# machines this old have no usable Vulkan driver.
+pkgname=wlroots0.20
+pkgver=0.20.2
+pkgrel=1.1
+pkgdesc="Modular Wayland compositor library (Waymaker OS, i686)"
+arch=('i686')
+url="https://gitlab.freedesktop.org/wlroots/wlroots"
+license=('MIT')
+depends=('glibc' 'libdisplay-info>=0.2.0' 'libdrm' 'libglvnd' 'libinput' 'lcms2' 'libliftoff'
+         'pixman' 'seatd' 'systemd-libs' 'wayland' 'libxcb' 'libxkbcommon' 'mesa'
+         'xcb-util-errors' 'xcb-util-renderutil' 'xcb-util-wm')
+makedepends=('meson' 'ninja' 'wayland-protocols' 'hwdata' 'xorg-xwayland')
+optdepends=('xorg-xwayland: Xwayland support')
+source=("$url/-/releases/$pkgver/downloads/wlroots-$pkgver.tar.gz")
+sha256sums=('80c567d2ed4efb2cfa6b077f22c7a710d9c78ba4e185a75e8694001114af0733')
+options=('!debug')
+
+build() {
+  arch-meson "wlroots-$pkgver" build -Dwerror=false -Dexamples=false \
+    -Drenderers=gles2 -Dbackends=drm,libinput,x11 -Dxwayland=enabled
+  ninja -C build
+}
+
+package() {
+  DESTDIR="$pkgdir" ninja -C build install
+  install -Dm644 "wlroots-$pkgver/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}

@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 python3
+      - name: Run smoke tests
+        run: |
+          chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh profile/airootfs/usr/bin/*
+          ./waymaker-os.sh --test
+
+  # Full ISO builds need Arch + archiso; run on self-hosted or Arch containers.
+  # Placeholder job documents the intended deploy path for GitHub Releases.
+  iso-build-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Document ISO build command
+        run: |
+          cat <<'EOF'
+          On an Arch Linux host or container:
+            sudo pacman -Syu --needed archiso base-devel git qemu-system-x86
+            ./waymaker-os.sh --arch x86_64 --build-iso --build-img
+            ./waymaker-os.sh --arch x86_64 --test-qemu --memory 768 --cpus 1 --timeout 180
+          Artifacts in out/*.iso and out/*.img are uploaded to GitHub Releases.
+          EOF

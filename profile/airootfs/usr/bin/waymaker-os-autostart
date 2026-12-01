@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Launch Waymaker and the graphical installer on the live medium.
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+# Unattended install (waymaker-os.sh --test-install): only when the kernel command
+# line asks for it and the configuration comes from the QEMU that started this.
+if grep -qw wmos.autoinstall /proc/cmdline; then
+	modprobe qemu_fw_cfg || true
+	cfg=/sys/firmware/qemu_fw_cfg/by_name/opt/wmos/config/raw
+	if [[ -r "$cfg" ]]; then
+		cat "$cfg" >/tmp/autoinstall.json
+		systemctl is-system-running --wait >/dev/null 2>&1 || true
+		if wmos-install --config /tmp/autoinstall.json >/dev/ttyS0 2>&1; then
+			echo WMOS-INSTALL-OK >/dev/ttyS0
+		else
+			echo WMOS-INSTALL-FAILED >/dev/ttyS0
+		fi
+		sync
+		systemctl poweroff
+		exit 0
+	fi
+fi
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+# seatd / seat access for the live root session
+if ! pgrep -x seatd >/dev/null 2>&1; then
+	seatd -g video >/tmp/seatd.log 2>&1 &
+	sleep 0.3
+fi
+
+if ! pgrep -x pipewire >/dev/null 2>&1; then
+	pipewire >/tmp/pipewire.log 2>&1 &
+	wireplumber >/tmp/wireplumber.log 2>&1 &
+	pipewire-pulse >/tmp/pipewire-pulse.log 2>&1 &
+fi
+
+# Prefer the nested-friendly path when already inside a Wayland/X11 session (QEMU gtk).
+if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
+	exec waymaker -s wmos-installer
+fi
+
+# TTY / DRM session
+exec waymaker -s wmos-installer

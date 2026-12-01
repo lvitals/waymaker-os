@@ -1,0 +1,284 @@
+/* Drives the installer by the keyboard on the headless backend, up to a (fake) installation.
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#define _POSIX_C_SOURCE 200809L
+#include "../installer/src/app.h"
+#include "../installer/src/i18n.h"
+#include "../installer/src/disks.h"
+#include "../installer/src/net.h"
+#include "../installer/src/software.h"
+
+#include <WINGs/WBackend.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static WMOSApp app;
+static int failures;
+
+static void check(int ok, const char *what)
+{
+	printf("%s: %s\n", ok ? "ok" : "FAIL", what);
+	failures += !ok;
+}
+
+static void queue(unsigned keysym, const char *text, unsigned state)
+{
+	WMEvent e;
+
+	memset(&e, 0, sizeof e);
+	e.type = KeyPress;
+	e.window = WMWidgetView(app.win);	/* as the compositor gives the keys back after a panel */
+	e.keysym = keysym;
+	e.state = state;
+	snprintf(e.text, sizeof e.text, "%s", text);
+	WMHeadlessQueueEvent(WMScreenBackend(app.scr), &e);
+	e.type = KeyRelease;
+	WMHeadlessQueueEvent(WMScreenBackend(app.scr), &e);
+}
+
+static void settle(int rounds)
+{
+	struct timespec t = { 0, 4000000 };
+
+	while (rounds--) {
+		nanosleep(&t, NULL);
+		WMProcessEvents(app.scr, 0);
+		WHandleEvents(0);
+		WMFlushScreen(app.scr);
+	}
+}
+
+static void key(unsigned keysym, const char *text)
+{
+	queue(keysym, text, 0);
+	settle(6);
+}
+
+static WMWidget *widget(const char *k)
+{
+	int i;
+
+	for (i = 0; i < app.row_count; i++)
+		if (strcmp(app.rows[i].field->key, k) == 0)
+			return app.rows[i].widget;
+	return NULL;
+}
+
+static int focused(WMWidget *w)
+{
+	return w && WMGetFocusedView(app.win) == WMWidgetView(w);
+}
+
+static const char *here(void)
+{
+	return wmos_pages[app.page].id;
+}
+
+/* Return on a pop-up opens it: Tab to Next first, as a person does */
+static void go_on(void)
+{
+	int i;
+
+	for (i = 0; i < 40 && !focused(app.next); i++)
+		key(WK_Tab, "\t");
+	key(WK_Return, "\r");
+}
+
+static int order_wrong;
+
+/* from the left of the panel */
+static int left_of(WMButton *b)
+{
+	return WMGetViewScreenPosition(WMWidgetView(b)).x;
+}
+
+/* Next, and a key waiting for the panel it opens */
+static void answer(void *data)
+{
+	unsigned k = *(unsigned *)data;
+
+	if (!app.panel)
+		return;
+	order_wrong |= left_of(app.panel->defBtn) <= left_of(app.panel->othBtn) ||
+		strcmp(WMGetButtonText(app.panel->defBtn), wmos_i18n_tr("install")) != 0;
+	{
+		WMEvent e;
+
+		memset(&e, 0, sizeof e);
+		e.type = KeyPress;
+		e.keysym = k;
+		e.window = WMWidgetView(app.panel->win);
+		WMHeadlessQueueEvent(WMScreenBackend(app.scr), &e);
+		e.type = KeyRelease;
+		WMHeadlessQueueEvent(WMScreenBackend(app.scr), &e);
+	}
+}
+
+static void key_then(unsigned k, int ms)
+{
+	WMAddTimerHandler(ms, answer, &k);
+	key(WK_Return, "\r");
+	settle(6);
+}
+
+int main(int argc, char **argv)
+{
+	int i, page;
+
+	WMInitializeApplication("WMOSInstallerTest", &argc, argv);
+	wmos_config_init(&app.cfg);
+	wmos_i18n_set_language("en");
+	app.scr = WMCreateScreen(WMCreateHeadlessBackend(1024, 768));
+	wmos_app_open(&app);
+	settle(10);
+
+	check(strcmp(here(), "language") == 0, "starts on the language");
+	check(focused(widget("ui_language")), "the first list has the keys");
+	key(WK_Down, "");
+	check(wmos_is(&app.cfg, "ui_language", "pt_BR"), "Down chooses the next language");
+	check(wmos_is(&app.cfg, "timezone", "America/Sao_Paulo"), "the language brings its time zone");
+	check(wmos_is(&app.cfg, "keymap", "br-abnt2") && wmos_is(&app.cfg, "xkb_layout", "br"), "the language brings its keyboard");
+	check(focused(widget("ui_language")), "the list keeps the keys when the page changes");
+	key(WK_Return, "\r");
+	check(strcmp(here(), "region") == 0, "Return on a list goes on");
+	check(widget("timezone") != NULL, "the cities of the region are shown");
+	key(WK_Tab, "\t");
+	check(focused(widget("timezone")), "Tab goes to the next field");
+
+	/* Escape asks (the modal loop ends by itself without more input): nothing is left */
+	key(WK_Escape, "");
+	settle(5);
+	check(strcmp(here(), "region") == 0, "Escape does not lose the page");
+
+	/* the network: no Internet, no next page; then the packages can be reached */
+	while (strcmp(here(), "connection") && app.page < 5) {
+		page = app.page;
+		go_on();
+		if (app.page == page)
+			break;
+	}
+	check(strcmp(here(), "connection") == 0, "reaches the network");
+	settle(80);
+	go_on();
+	check(strcmp(here(), "connection") == 0, "without the Internet it does not go on");
+	if (getenv("TEST_ONLINE_FILE"))
+		fclose(fopen(getenv("TEST_ONLINE_FILE"), "w"));
+	for (i = 0; i < 1500 && net_state()->online != 1; i++)
+		settle(1);
+	check(net_state()->online == 1, "the connection is noticed by itself");
+
+	go_on();
+	check(strcmp(here(), "storage") == 0 && !widget("luks_password"), "no password field without encryption");
+	for (i = 0; i < 20 && !focused(widget("encrypt")); i++)
+		key(WK_Tab, "\t");
+	key(WK_space, " ");
+	check(wmos_on(&app.cfg, "encrypt") && widget("luks_password"), "Space switches encryption on");
+	go_on();
+	check(strcmp(here(), "storage") == 0, "an empty disk password does not go on");
+	for (i = 0; i < 20 && !focused(widget("encrypt")); i++)
+		key(WK_Tab, "\t");
+	key(WK_space, " ");
+	go_on();
+	check(strcmp(here(), "disk") == 0, "reaches the disks");
+	for (i = 0; i < 300 && disks_state() == DisksLoading; i++)
+		settle(1);
+	check(disks_state() == DisksReady && disks_count() == 4, "the disks are read");
+	go_on();
+	check(strcmp(here(), "disk") == 0 && disks_pending(NULL, 0) == 0, "without a place for the system it does not go on");
+	check(disk_auto(0, &app.cfg, wmos_has_uefi(), 1) == NULL, "beside Windows");
+	go_on();
+	check(strcmp(here(), "memory") == 0, "goes on without encryption");
+	check(widget("zram_algorithm") != NULL, "zram settings are shown");
+	for (i = 0; i < 20 && !focused(widget("swap_zram")); i++)
+		key(WK_Tab, "\t");
+	key(WK_space, " ");
+	check(!wmos_on(&app.cfg, "swap_zram") && !widget("zram_algorithm"), "and hidden without zram");
+	for (i = 0; i < 12 && strcmp(here(), "software"); i++)
+		go_on();
+	check(strcmp(here(), "software") == 0, "reaches the programs");
+	for (i = 0; i < 500 && software()->state == SoftwareLoading; i++)
+		settle(1);
+	check(software()->state == SoftwareReady && software()->count == 5, "the list of programs is read");
+	{
+		int found[16], n, fit = software_search("", "", found, 16, &n);
+
+		check(fit == 2 && n == 2, "without a search, only programs");
+		check(software_search("NAVEG", "", found, 16, &n) == 1 &&
+		      strcmp(software()->items[found[0]].package, "firefox") == 0, "found by what it does");
+		check(software_search("", "Graphics", found, 16, &n) == 1, "found by its category");
+		software_search("gimp", "", found, 16, &n);
+		check(n == 2 && strcmp(software()->items[found[0]].package, "gimp") == 0, "the program before its library");
+		/* as a person: the field, the letters, Return */
+		for (i = 0; i < 30 && !(WMGetFocusedView(app.win) && WMWidgetOfView(WMGetFocusedView(app.win)) &&
+					wmos_software_is_search(WMWidgetOfView(WMGetFocusedView(app.win)))); i++)
+			key(WK_Tab, "\t");
+		key('g', "g");
+		key('i', "i");
+		key('m', "m");
+		key(WK_Return, "\r");
+		check(strcmp(here(), "software") == 0 && wmos_is(&app.cfg, "packages", "gimp"), "Return adds what was found");
+		key(WK_Return, "\r");
+		check(wmos_is(&app.cfg, "packages", "gimp"), "nothing is added twice");
+		settle(40);
+		check(software()->total == 42, "the total is calculated");
+		software_search("firefox", "", found, 16, &n);
+		software_add(&app.cfg, found[0]);
+		check(wmos_is(&app.cfg, "packages", "gimp firefox"), "kept in the order they were added");
+		software_remove(&app.cfg, software()->added[0]);
+		check(wmos_is(&app.cfg, "packages", "firefox") && software()->added_count == 1, "and taken away");
+	}
+	for (i = 0; i < 2 && strcmp(here(), "user"); i++)
+		go_on();
+	check(strcmp(here(), "user") == 0, "reaches the user page");
+	go_on();
+	check(strcmp(here(), "user") == 0, "an empty password does not go on");
+	check(strstr(wmos_get(&app.cfg, "partition_plan"), "resize /dev/sda 3 ntfs") != NULL &&
+	      wmos_is(&app.cfg, "disk_device", "/dev/sda"), "the plan is kept");
+	check(*wmos_get(&app.cfg, "hostname") && widget("hostname"), "a name for the computer is suggested");
+	WMSetTextFieldText(widget("user_password"), "secret");
+	WMSetTextFieldText(widget("user_confirm"), "secret");
+	WMSetTextFieldText(widget("hostname"), "my computer");
+	go_on();
+	check(strcmp(here(), "user") == 0, "a name with a space does not go on");
+	WMSetTextFieldText(widget("hostname"), "Ideapad-42");
+	WMSetTextFieldText(widget("user_password"), "");
+	if (failures)
+		return 1;
+	WMSetTextFieldText(widget("user_password"), "secret");
+	WMSetTextFieldText(widget("user_confirm"), "other");
+	go_on();
+	check(strcmp(here(), "user") == 0, "passwords that differ do not go on");
+	WMSetTextFieldText(widget("user_confirm"), "secret");
+	go_on();
+	check(strcmp(here(), "review") == 0, "reaches the review");
+	check(wmos_is(&app.cfg, "hostname", "ideapad-42"), "the name typed is kept, in lower case");
+
+	/* the confirmation: Cancel at the left, Install at the right, with Return */
+	go_on();
+	check(!app.installing, "the question alone does not install");
+	key_then(WK_Escape, 8);
+	check(!app.installing, "Escape in the question does not install");
+	key_then(WK_Escape, 1500);
+	check(!app.installing, "nor when it can be answered");
+	key_then(WK_Return, 8);
+	check(!app.installing, "a Return at once does not install");
+	check(!order_wrong, "Cancel is at the left, Install at the right");
+	if (failures)
+		return 1;
+	key_then(WK_Return, 1500);
+	check(app.installing, "Return installs once it can be answered");
+
+	/* the installation: the script of the test stands for wmos-install */
+	check(app.child > 0, "the backend starts");
+	for (i = 0; i < 400 && !app.finished; i++)
+		settle(1);
+	check(app.finished && !app.failed, "the installation finishes");
+	check(app.percent == 100 && WMGetProgressIndicatorValue(app.bar) == 100, "the bar reaches 100%");
+	check(WMGetButtonEnabled(app.next), "it can be restarted");
+	/* Return on the restart button: the test must never restart the computer */
+	go_on();
+	printf("%d failures\n", failures);
+	return failures != 0;
+}

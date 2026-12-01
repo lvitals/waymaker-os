@@ -1,0 +1,38 @@
+# Packages installed onto the target system by default.
+# No desktop environment choice: Waymaker is the desktop.
+
+base
+linux-lts
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio
+sudo
+networkmanager
+iwd
+wireless-regdb
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+noto-fonts
+ttf-dejavu
+wayland
+wlroots0.20
+libxkbcommon
+libinput
+pixman
+libdrm
+mesa
+seatd
+libsodium
+xorg-xwayland
+xdg-user-dirs
+xdg-utils
+git
+nano
+vim
+less
+htop
+# Local Waymaker package
+waymaker-git

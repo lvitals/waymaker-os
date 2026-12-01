@@ -1,0 +1,23 @@
+{
+  "ui_language": "en",
+  "locale": "en_US.UTF-8",
+  "keymap": "us",
+  "timezone": "UTC",
+  "mirror_region": "auto",
+  "disk_device": "/dev/vda",
+  "disk_mode": "auto-best-effort",
+  "filesystem": "ext4",
+  "encrypt": false,
+  "swap_zram": true,
+  "bootloader": "grub",
+  "kernel": "linux-lts",
+  "hostname": "waymaker",
+  "root_password": "waymaker",
+  "username": "user",
+  "user_password": "waymaker",
+  "user_is_admin": true,
+  "network_mode": "networkmanager",
+  "ntp": "on",
+  "desktop": "waymaker",
+  "extra_packages": ""
+}

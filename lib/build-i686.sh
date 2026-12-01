@@ -1,0 +1,130 @@
+# Build 32-bit packages in a real i686 (Arch Linux 32) container, without root.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+WMOS_BUILDER32_IMAGE="${WMOS_BUILDER32_IMAGE:-localhost/waymaker-os-builder32}"
+# Packages Arch Linux 32 lacks or has too old, in build order.
+WMOS_I686_PACKAGES=(libdisplay-info wlroots0.20)
+
+# pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo.
+write_pacman_conf_i686() {
+	local repo
+	{
+		printf '[options]\nHoldPkg = pacman glibc\nArchitecture = i686\nParallelDownloads = 8\n'
+		printf 'SigLevel = Required DatabaseOptional\nLocalFileSigLevel = Optional\n'
+		if [[ "${2:-}" == local ]]; then
+			printf '[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://%s/i686\n' "$WMOS_REPO_DIR"
+		fi
+		for repo in core extra community; do
+			printf '[%s]\n' "$repo"
+			sed 's/^/Server = /; s|$|/$arch/$repo|' "$WMOS_WORK_DIR/mirrors-i686"
+		done
+	} >"$1"
+}
+
+# Arch Linux 32 has no reflector status feed: time a real database download.
+rank_mirrors_i686() {
+	local list="$WMOS_WORK_DIR/mirrors-i686" m
+	if [[ "${WMOS_REFRESH_MIRRORS:-0}" -eq 0 && -n "$(find "$list" -mmin -1440 2>/dev/null)" ]]; then
+		return
+	fi
+	log "Ranking Arch Linux 32 mirrors"
+	for m in "$WMOS_ARCH32_MIRROR" https://mirror.math.princeton.edu/pub/archlinux32 \
+		https://mirror.clarkson.edu/archlinux32 https://mirror.juniorjpdj.pl/archlinux32 \
+		https://de.mirror.archlinux32.org https://archlinux32.andreasbaumann.cc; do
+		printf '%s %s\n' "$(curl -sL -o /dev/null -m 10 -w '%{speed_download} %{http_code}' \
+			"$m/i686/extra/extra.db" || true)" "$m"
+	done | awk '$2 == 200' | sort -rn | awk '{print $3}' >"$list.tmp"
+	[[ -s "$list.tmp" ]] || die "No Arch Linux 32 mirror answered"
+	mv "$list.tmp" "$list"
+	log "Fastest Arch Linux 32 mirror: $(head -n1 "$list")"
+}
+
+# archlinux32's signing keys, populated in /etc/pacman.d/gnupg of the builder. The keyring
+# package itself is fetched over HTTPS from the distribution's own server.
+ensure_keyring_i686() {
+	local dir="$WMOS_WORK_DIR/keyring-i686" name
+	[[ -f "$dir/usr/share/pacman/keyrings/archlinux32.gpg" ]] && return
+	log "Fetching the Arch Linux 32 keyring"
+	mkdir -p "$dir"
+	name="$(curl -fsSL -m 120 "$WMOS_ARCH32_MIRROR/i686/core/" \
+		| grep -oE 'archlinux32-keyring-[0-9][^"<>]*\.pkg\.tar\.zst' | sort -uV | tail -n1)"
+	[[ -n "$name" ]] || die "Arch Linux 32 keyring not found"
+	curl -fsSL -m 300 -o "$dir/k.pkg.tar.zst" "$WMOS_ARCH32_MIRROR/i686/core/$name"
+	bsdtar -xf "$dir/k.pkg.tar.zst" -C "$dir" usr/share/pacman/keyrings
+}
+
+ensure_builder32_image() {
+	podman image exists "$WMOS_BUILDER32_IMAGE" && return
+	ensure_builder_image
+	rank_mirrors_i686
+	ensure_keyring_i686
+	write_pacman_conf_i686 "$WMOS_WORK_DIR/pacman-i686.conf"
+	log "Creating the i686 build container"
+	podman run --rm --init --privileged -v /w \
+		-v "$WMOS_WORK_DIR:$WMOS_WORK_DIR" -v waymaker-os-pacman-cache32:/cache \
+		"$WMOS_BUILDER_IMAGE" bash -euc '
+			cp "$1"/keyring-i686/usr/share/pacman/keyrings/archlinux32* /usr/share/pacman/keyrings/
+			pacman-key --init; pacman-key --populate archlinux32
+			mkdir -p /w/root
+			pacstrap -C "$1/pacman-i686.conf" -c -G -M /w/root --cachedir /cache \
+				base base-devel git meson ninja python hwdata wayland wayland-protocols libdrm libinput \
+				libxkbcommon pixman seatd lcms2 libliftoff libglvnd mesa libsodium systemd-libs \
+				xorg-xwayland libxcb xcb-util-errors xcb-util-renderutil xcb-util-wm zstd
+			tar -C /w/root --exclude=./dev/* --exclude=./proc/* --exclude=./sys/* -cf "$1/rootfs32.tar" .
+		' _ "$WMOS_WORK_DIR"
+	podman import -q "$WMOS_WORK_DIR/rootfs32.tar" "$WMOS_BUILDER32_IMAGE" >/dev/null
+	rm -f "$WMOS_WORK_DIR/rootfs32.tar"
+}
+
+# Run a script in the i686 container as its root (the invoking user outside).
+run_i686() {
+	podman run --rm -i --init -v "$WMOS_WORK_DIR:$WMOS_WORK_DIR" \
+		-v "$WMOS_VENDOR_DIR:$WMOS_VENDOR_DIR" -v "$WMOS_ROOT:/src:ro" \
+		"$WMOS_BUILDER32_IMAGE" setarch i686 bash -euo pipefail "$@"
+}
+
+# libdisplay-info and wlroots 0.20, kept in the local repo until their PKGBUILD changes.
+build_i686_dependencies() {
+	local pkg repo="$WMOS_REPO_DIR/i686" stamp
+	mkdir -p "$repo"
+	ensure_builder32_image
+	for pkg in "${WMOS_I686_PACKAGES[@]}"; do
+		stamp="$repo/.$pkg.$(sha256sum "$WMOS_ROOT/target/i686/$pkg/PKGBUILD" | cut -c1-16)"
+		[[ -e "$stamp" ]] && continue
+		log "Building $pkg for i686"
+		rm -f "$repo/$pkg"-*.pkg.tar.* "$repo/.$pkg."*
+		# makepkg refuses root: use an unprivileged user inside the container.
+		run_i686 -s -- "$pkg" "$repo" <<'EOF'
+useradd -m build
+for dep in "$2"/*.pkg.tar.zst; do
+	[[ -e "$dep" ]] || continue
+	case "$dep" in *waymaker-git*) continue ;; esac
+	pacman -U --arch i686 --noconfirm --overwrite '*' "$dep" >/dev/null
+done
+cp -r "/src/target/i686/$1" /home/build/pkg
+chown -R build /home/build/pkg
+cd /home/build/pkg
+runuser -u build -- env PKGEXT=.pkg.tar.zst PACKAGER="Waymaker OS <waymaker-os@local>" makepkg --noconfirm --nodeps
+cp ./*.pkg.tar.zst "$2/"
+EOF
+		touch "$stamp"
+	done
+}
+
+# Waymaker and the installer, compiled as 32-bit. $1: pkgver, $2: package root.
+build_waymaker_i686() {
+	run_i686 -s -- "$1" "$2" "$WMOS_WAYMAKER_SRC" "$WMOS_REPO_DIR/i686" <<'EOF'
+for dep in "$4"/{libdisplay-info,wlroots0.20}-*.pkg.tar.zst; do
+	pacman -U --arch i686 --noconfirm --overwrite '*' "$dep" >/dev/null
+done
+# Out of tree: the checkout holds the 64-bit objects.
+mkdir /b; cd /b
+git config --global --add safe.directory '*'
+git clone -q "$3" waymaker
+make -C waymaker -j"$(nproc)" PREFIX=/usr
+make -C waymaker install PREFIX=/usr DESTDIR="$2"
+cp -r /src/installer installer; cd installer
+make clean; make -j"$(nproc)" LIBWINGS_INC=/b/waymaker/libwings/include LIBWINGS_LIB=/b/waymaker/libwings
+cp wmos-installer "$2/../wmos-installer.i686"
+EOF
+}

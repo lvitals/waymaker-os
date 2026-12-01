@@ -1,0 +1,26 @@
+# Waymaker OS installer — Russian (partial)
+app_title=Установщик Waymaker OS
+back=Назад
+next=Далее
+install=Установить
+ok=OK
+language=Язык
+ui_language=Язык установщика
+locale=Системная локаль
+keymap=Раскладка клавиатуры
+timezone=Часовой пояс
+mirror_region=Регион зеркал
+disk=Диск
+disk_device=Целевой диск
+filesystem=Файловая система
+encrypt_disk=Шифровать root с LUKS
+swap_zram=Включить zram swap
+bootloader=Загрузчик
+hostname=Имя хоста
+username=Пользователь
+user_admin=Выдать wheel (sudo)
+network_mode=Настройка сети
+enable_ntp=Включить NTP
+review=Проверка и установка
+install_failed_title=Ошибка установки
+install_done_title=Установка завершена

@@ -1,0 +1,34 @@
+# Build artifacts
+/out/
+/work/
+/vendor/waymaker/
+/vendor/repo/
+/vendor/pkg/
+*.iso
+*.img
+*.qcow2
+*.raw
+*.part
+
+# Object / binary
+*.o
+*.a
+*.so
+installer/wmos-installer
+installer/wmos-installer-headless
+
+# Editor / OS
+*~
+*.swp
+.DS_Store
+.vscode/
+.idea/
+
+# QEMU / test scratch
+/qemu/scratch/
+/tests/scratch/
+*.log
+core
+installer/test_ui
+installer/test_net
+installer/test_disks

@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# waymaker-os.sh — self-sufficient builder for Waymaker OS live media.
+#
+# Creates minimal Arch Linux ISO/IMG images (x86_64 and i686) with a graphical
+# installer built on Waymaker/libwings. Comments and CLI text are English;
+# the installer UI is multilingual.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+# shellcheck source=lib/build-waymaker.sh
+source "$SCRIPT_DIR/lib/build-waymaker.sh"
+# shellcheck source=lib/build-iso.sh
+source "$SCRIPT_DIR/lib/build-iso.sh"
+# shellcheck source=lib/qemu.sh
+source "$SCRIPT_DIR/lib/qemu.sh"
+
+usage() {
+	cat <<'EOF'
+Waymaker OS — build and test live installer media
+
+Usage:
+  waymaker-os.sh [options]
+
+Build options:
+  --arch <x86_64|i686|all>   Target architecture (default: x86_64)
+  --build-iso                Build bootable ISO via archiso (no root needed)
+  --build-img                Build dd-able USB image (implies ISO if missing)
+  --fetch-only               Only clone/update Waymaker sources
+  --build-installer          Build the libwings graphical installer only
+  --build-package            Build the local Waymaker pacman package only
+  --version <YYYY.MM.DD>     Override image version stamp
+  --waymaker-ref <ref>       Git ref for waymaker.git (default: main)
+  --refresh-mirrors          Rank mirrors again (ranking is reused for 24h)
+  --work-dir <path>          Working directory (default: ./work)
+  --out-dir <path>           Output directory (default: ./out)
+
+Test options:
+  --test                     Run unit/smoke tests (no root, no ISO required)
+  --test-qemu                Boot ISO in QEMU headless smoke mode
+  --test-install             Install on a virtual disk in QEMU, then start that disk
+  --firmware <bios|uefi|all> Firmware of --test-install (default: all)
+  --qemu                     Launch interactive QEMU with the built ISO
+  --memory <MiB>             QEMU RAM (default: 768, weak-hardware profile)
+  --cpus <N>                 QEMU vCPUs (default: 1)
+  --disk-size <size>         QEMU virt disk size (default: 8G)
+  --display <backend>        QEMU display (default: gtk; use none for CI)
+  --timeout <seconds>        Smoke-boot timeout (default: 120)
+
+Other:
+  -h, --help                 Show this help
+
+Examples:
+  ./waymaker-os.sh --arch x86_64 --build-iso
+  ./waymaker-os.sh --arch all --build-iso --build-img
+  ./waymaker-os.sh --test
+  ./waymaker-os.sh --qemu --arch x86_64 --memory 512 --cpus 1
+  ./waymaker-os.sh --arch x86_64 --build-iso --test-qemu
+EOF
+}
+
+main() {
+	local arch="x86_64"
+	local do_iso=0 do_img=0 do_fetch=0 do_installer=0 do_package=0
+	local do_test_install=0 firmware=all
+	local do_test=0 do_test_qemu=0 do_qemu=0
+
+	if [[ $# -eq 0 ]]; then
+		usage
+		exit 0
+	fi
+
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			--arch)           arch="$(normalize_arch "${2:-}")"; shift 2 ;;
+			--build-iso)      do_iso=1; shift ;;
+			--build-img)      do_img=1; shift ;;
+			--fetch-only)     do_fetch=1; shift ;;
+			--build-installer) do_installer=1; shift ;;
+			--build-package)  do_package=1; shift ;;
+			--version)        WMOS_VERSION="${2:-}"; shift 2 ;;
+			--waymaker-ref)   WMOS_WAYMAKER_REF="${2:-}"; shift 2 ;;
+			--refresh-mirrors) WMOS_REFRESH_MIRRORS=1; shift ;;
+			--work-dir)       WMOS_WORK_DIR="$(realpath -m -- "${2:?--work-dir needs a path}")"; shift 2 ;;
+			--out-dir)        WMOS_OUT_DIR="$(realpath -m -- "${2:?--out-dir needs a path}")"; shift 2 ;;
+			--test)           do_test=1; shift ;;
+			--test-install)   do_test_install=1; shift ;;
+			--firmware)       firmware="${2:-}"; shift 2 ;;
+			--test-qemu)      do_test_qemu=1; shift ;;
+			--qemu)           do_qemu=1; shift ;;
+			--memory)         WMOS_QEMU_MEMORY="${2:-}"; shift 2 ;;
+			--cpus)           WMOS_QEMU_CPUS="${2:-}"; shift 2 ;;
+			--disk-size)      WMOS_QEMU_DISK_SIZE="${2:-}"; shift 2 ;;
+			--display)        WMOS_QEMU_DISPLAY="${2:-}"; shift 2 ;;
+			--timeout)        WMOS_QEMU_TIMEOUT="${2:-}"; shift 2 ;;
+			-h|--help)        usage; exit 0 ;;
+			*) die "Unknown option: $1 (try --help)" ;;
+		esac
+	done
+
+	export WMOS_VERSION WMOS_WAYMAKER_REF WMOS_WORK_DIR WMOS_OUT_DIR
+	export WMOS_QEMU_MEMORY WMOS_QEMU_CPUS WMOS_QEMU_DISK_SIZE WMOS_QEMU_DISPLAY WMOS_QEMU_TIMEOUT
+
+	WMOS_MIRRORLIST="$WMOS_WORK_DIR/mirrorlist"
+	ensure_dirs
+
+	if [[ "$do_test" -eq 1 ]]; then
+		"$WMOS_ROOT/tests/run-tests.sh"
+	fi
+
+	if [[ "$do_fetch" -eq 1 ]]; then
+		fetch_waymaker
+	fi
+
+	if (( do_iso || do_img || do_package || do_installer )); then
+		lock_build
+	fi
+
+	local a
+	if [[ "$do_package" -eq 1 ]]; then
+		while read -r a; do
+			build_waymaker_package "$a"
+		done < <(arch_list "$arch")
+	fi
+
+	if [[ "$do_installer" -eq 1 ]]; then
+		build_installer_binary
+	fi
+
+	if [[ "$do_iso" -eq 1 ]]; then
+		while read -r a; do
+			build_iso_for_arch "$a"
+		done < <(arch_list "$arch")
+	fi
+
+	if [[ "$do_img" -eq 1 ]]; then
+		while read -r a; do
+			build_img_for_arch "$a"
+		done < <(arch_list "$arch")
+	fi
+
+	if [[ "$do_test_qemu" -eq 1 ]]; then
+		local failed=0
+		while read -r a; do
+			qemu_smoke_boot "$a" || failed=1
+		done < <(arch_list "$arch")
+		[[ "$failed" -eq 0 ]] || die "One or more QEMU smoke boots failed"
+	fi
+
+	if [[ "$do_test_install" -eq 1 ]]; then
+		local failed=0 fw
+		[[ "$firmware" =~ ^(bios|uefi|all)$ ]] || die "Invalid --firmware: $firmware"
+		while read -r a; do
+			for fw in bios uefi; do
+				[[ "$firmware" == all || "$firmware" == "$fw" ]] || continue
+				if [[ "$a" == i686 && "$fw" == uefi ]]; then continue; fi
+				qemu_test_install "$a" "$fw" || failed=1
+			done
+		done < <(arch_list "$arch")
+		[[ "$failed" -eq 0 ]] || die "One or more test installs failed"
+	fi
+
+	if [[ "$do_qemu" -eq 1 ]]; then
+		# Interactive mode: single arch only
+		if [[ "$(normalize_arch "$arch")" == all ]]; then
+			die "--qemu requires a single --arch (x86_64 or i686)"
+		fi
+		run_qemu_iso "$(normalize_arch "$arch")"
+	fi
+
+	log "Done."
+}
+
+main "$@"

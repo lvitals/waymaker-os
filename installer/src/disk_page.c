@@ -1,0 +1,711 @@
+/* The page of the disks, as GParted's window: the tools and the device above, a bar of the
+ * partitions, their table, the one chosen, and what is pending.
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+#include "app.h"
+#include "disks.h"
+#include "i18n.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define tr wmos_i18n_tr
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+#define BAR_HEIGHT 54
+#define ROW 24
+#define MAX_SEGMENTS (DISK_PARTS * 2 + 1)
+#define STEPS 1000
+
+static const char *const uses[][2] = {
+	{ "", "pt_use_none" }, { "/", "pt_use_root" }, { "/home", "pt_use_home" }, { "/boot", "/boot" },
+	{ "efi", "pt_use_efi" }, { "swap", "swap" }, { "/data", "/data" },
+};
+static const char *const formats[] = { "ext4", "btrfs", "xfs", "f2fs", "vfat", "ntfs", "swap" };
+
+static struct {
+	WMOSApp *app;
+	int disk, chosen;	/* the segment */
+	DiskPart seg[MAX_SEGMENTS];
+	int index[MAX_SEGMENTS], count;
+	WMWidget *bar;
+	WMList *table;
+	WMButton *create, *remove, *undo, *reset, *wipe, *beside, *whole;
+	WMPopUpButton *device, *use, *format;
+	WMSlider *slider;
+	WMTextField *size;
+	WMLabel *name, *range, *pending;
+	int format_values[COUNT(formats) + 1], format_count;
+	long long low, high;
+	int filling;
+	const char *why;	/* the key of what is said of the last thing asked */
+	struct { const char *fs; WMColor *color; } colors[12];
+	WMColor *used_color, *white, *black;
+} pg;
+
+static void show(void);
+
+/* --- colors, GParted's --- */
+static WMColor *rgb(unsigned v)
+{
+	return WMCreateRGBColor(pg.app->scr, (unsigned short)((v >> 16 & 255) * 257), (unsigned short)((v >> 8 & 255) * 257),
+				(unsigned short)((v & 255) * 257), False);
+}
+
+static WMColor *color_of(const DiskPart *p)
+{
+	static const struct { const char *fs; unsigned rgb; } table[] = {
+		{ "free", 0xA9A9A9 }, { "ext4", 0x4B6983 }, { "ext3", 0x7590AE }, { "ext2", 0x9DB8D2 }, { "btrfs", 0xE68648 },
+		{ "ntfs", 0x42E5AC }, { "vfat", 0x46A046 }, { "xfs", 0xEED680 }, { "f2fs", 0xDF421E }, { "swap", 0xC1665A },
+		{ "extended", 0x7DFCFE }, { "", 0x000000 },
+	};
+	const char *fs = p->free ? "free" : p->extended ? "extended" : *p->format ? p->format : p->fs;
+	int i;
+
+	for (i = 0; i < COUNT(table); i++) {
+		if (!pg.colors[i].color)
+			pg.colors[i].color = rgb(table[i].rgb);
+		if (strcmp(table[i].fs, fs) == 0)
+			return pg.colors[i].color;
+	}
+	return pg.colors[COUNT(table) - 1].color;
+}
+
+/* --- names --- */
+static void name_of(const DiskPart *p, char *buf, size_t size)
+{
+	if (p->free)
+		snprintf(buf, size, "%s", tr("pt_free"));
+	else if (!p->number)
+		snprintf(buf, size, "%s %d", tr("pt_new"), p->id);
+	else
+		snprintf(buf, size, "%s", p->path);
+}
+
+static const char *use_text(const DiskPart *p)
+{
+	int i;
+
+	if (strcmp(p->type, "bios") == 0)
+		return "BIOS boot";
+	for (i = 1; i < COUNT(uses); i++)
+		if (strcmp(p->use, "efi") == 0)
+			return "EFI";
+		else if (strcmp(uses[i][0], p->use) == 0)
+			return *p->use == '/' ? p->use : tr(uses[i][1]);
+	return p->use;
+}
+
+static const char *fs_text(const DiskPart *p)
+{
+	const char *fs = *p->format ? p->format : p->fs;
+
+	return p->free ? "" : p->extended ? tr("pt_extended") : strcmp(fs, "vfat") == 0 ? "fat32" : *fs ? fs : "?";
+}
+
+/* --- the bar --- */
+
+/* each one as wide as its size, none too narrow to be seen and clicked */
+static void spread(int width, int *x, int *w)
+{
+	long long total = 0;
+	int i, n = 0, room, at = 0;
+
+	for (i = 0; i < pg.count; i++)
+		if (!pg.seg[i].logical) {
+			total += pg.seg[i].size;
+			n++;
+		}
+	room = width - n * 14;
+	for (i = 0; i < pg.count; i++) {
+		x[i] = at;
+		w[i] = 0;
+		if (pg.seg[i].logical || !total)
+			continue;
+		w[i] = 14 + (int)((double)(room > 0 ? room : 0) * (double)pg.seg[i].size / (double)total);
+		at += w[i];
+	}
+}
+
+static void paint_bar(WMView *view, WMPainter *p, void *data)
+{
+	WMSize size = WMGetViewSize(view);
+	WMFont *font = WMDefaultSystemFont(pg.app->scr);
+	int x[MAX_SEGMENTS], w[MAX_SEGMENTS], i, h = (int)size.height, fh = (int)WMFontHeight(font);
+
+	(void)data;
+	if (!pg.white) {
+		pg.white = rgb(0xFFFFFF);
+		pg.black = rgb(0x101010);
+		pg.used_color = rgb(0xF8F8BA);
+	}
+	WMPaintFillRect(p, WMSeparatorColor(pg.app->scr), 0, 0, size.width, size.height);
+	spread((int)size.width - 4, x, w);
+	for (i = 0; i < pg.count; i++) {
+		const DiskPart *s = &pg.seg[i];
+		char name[64], text[32];
+		int k, left = x[i] + 3, width = w[i] - 2;
+
+		if (w[i] < 3)
+			continue;
+		/* the frame in the color of its file system, what is used inside */
+		WMPaintFillRect(p, color_of(s), left, 3, (unsigned)width, (unsigned)(h - 6));
+		if (!s->free) {
+			int inner = width - 8, used = 0;
+
+			if (s->used > 0 && !*s->format && s->size > 0)
+				used = (int)((double)inner * (double)s->used / (double)s->size);
+			if (used > inner)
+				used = inner;
+			if (inner > 0)
+				WMPaintFillRect(p, pg.white, left + 4, 7, (unsigned)inner, (unsigned)(h - 14));
+			if (used > 0)
+				WMPaintFillRect(p, pg.used_color, left + 4, 7, (unsigned)used, (unsigned)(h - 14));
+		}
+		if (i == pg.chosen)
+			for (k = 0; k < 2; k++)
+				WMPaintRect(p, WMSelectedColor(pg.app->scr), left - 2 + k, 1 + k, (unsigned)(width + 4 - 2 * k),
+					    (unsigned)(h - 2 - 2 * k));
+		name_of(s, name, sizeof name);
+		if (*s->use)
+			snprintf(name, sizeof name, "%s", use_text(s));
+		disk_size_text(s->size, text, sizeof text);
+		k = WMWidthOfString(font, name, (int)strlen(name));
+		if (k < width - 10)
+			WMPaintString(p, font, pg.black, left + (width - k) / 2, h / 2 - fh, name, (int)strlen(name));
+		k = WMWidthOfString(font, text, (int)strlen(text));
+		if (k < width - 10)
+			WMPaintString(p, font, pg.black, left + (width - k) / 2, h / 2, text, (int)strlen(text));
+	}
+}
+
+/* --- the table --- */
+static const int columns[] = { 0, 30, 42, 56, 74, 87, 100 };	/* in hundredths of the width */
+
+static void cell(WMPainter *p, WMFont *f, WMColor *c, WMRect *r, int column, const char *text, int right)
+{
+	int w = (int)r->size.width, x = r->pos.x + w * columns[column] / 100 + 4;
+	int room = w * (columns[column + 1] - columns[column]) / 100 - 8, n = (int)strlen(text), k;
+
+	while (n > 0 && WMWidthOfString(f, text, n) > room)
+		do
+			n--;
+		while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80);
+	k = WMWidthOfString(f, text, n);
+	WMPaintString(p, f, c, right ? x + room - k : x, r->pos.y + ((int)r->size.height - (int)WMFontHeight(f)) / 2, text, n);
+}
+
+static void draw_row(WMList *l, int i, WMPainter *p, char *unused, int state, WMRect *r)
+{
+	const DiskPart *s = &pg.seg[i];
+	WMFont *font = WMDefaultSystemFont(pg.app->scr), *bold = pg.app->bold_font;
+	WMColor *c = state & WLDSSelected ? WMSelectedTextColor(pg.app->scr) : WMTextColor(pg.app->scr);
+	WMRect fs = *r;
+	char text[160];
+	int x;
+
+	(void)l;
+	(void)unused;
+	if (i >= pg.count)
+		return;
+	name_of(s, text, sizeof text);
+	if (s->logical) {
+		char inner[170];
+
+		snprintf(inner, sizeof inner, "   %s", text);
+		cell(p, font, c, r, 0, inner, 0);
+	} else {
+		cell(p, !s->free && (!s->number || s->size != s->old_size || *s->format) ? bold : font, c, r, 0, text, 0);
+	}
+	x = r->pos.x + (int)r->size.width * columns[1] / 100;
+	WMPaintFillRect(p, color_of(s), x + 2, r->pos.y + 5, ROW - 10, ROW - 10);
+	fs.pos.x += ROW - 8;
+	cell(p, font, c, &fs, 1, fs_text(s), 0);
+	cell(p, bold, c, r, 2, s->free ? "" : use_text(s), 0);
+	snprintf(text, sizeof text, "%s%s%s", s->os, *s->os && *s->label ? " - " : "", s->label);
+	cell(p, font, c, r, 3, s->mounted ? tr("pt_in_use") : s->free ? "" : text, 0);
+	disk_size_text(s->size, text, sizeof text);
+	cell(p, font, c, r, 4, text, 1);
+	text[0] = '\0';
+	if (!s->free && !*s->format && s->used >= 0)
+		disk_size_text(s->used, text, sizeof text);
+	cell(p, font, c, r, 5, text, 1);
+}
+
+static void paint_header(WMView *view, WMPainter *p, void *data)
+{
+	static const char *const names[] = { "pt_partition", "pt_fs", "pt_mount", "pt_contents", "pt_size_head", "pt_used" };
+	WMRect r = { { 0, 0 }, WMGetViewSize(view) };
+	int i;
+
+	(void)data;
+	for (i = 0; i < COUNT(names); i++)
+		cell(p, pg.app->bold_font, WMSecondaryTextColor(pg.app->scr), &r, i, tr(names[i]), i > 3);
+}
+
+/* the pending ones in words, on one line */
+static void describe(const char *list, char *out, size_t size)
+{
+	size_t n = 0;
+
+	out[0] = '\0';
+	while (*list && n < size) {
+		int len = (int)strcspn(list, "\n");
+		const char *word = tr(*list == '!' ? "pt_op_table" : *list == '-' ? "pt_op_delete" : *list == '+' ? "pt_op_create" :
+				      *list == '~' ? "pt_op_resize" : "pt_op_format");
+
+		n += (size_t)snprintf(out + n, size - n, "%s%s%.*s", n ? "; " : "", word, len - 1, list + 1);
+		list += len + (list[len] == '\n');
+	}
+}
+
+/* --- the partition chosen --- */
+static const DiskPart *chosen(void)
+{
+	return pg.chosen >= 0 && pg.chosen < pg.count ? &pg.seg[pg.chosen] : NULL;
+}
+
+static int part_index(void) { return chosen() ? pg.index[pg.chosen] : -1; }
+
+static void show_size(long long size)
+{
+	char text[32];
+
+	snprintf(text, sizeof text, "%lld", size / DISK_MIB);
+	WMSetTextFieldText(pg.size, text);
+	if (pg.high > pg.low)
+		WMSetSliderValue(pg.slider, (int)((double)(size - pg.low) * STEPS / (double)(pg.high - pg.low)));
+}
+
+static void show_chosen(void)
+{
+	const DiskPart *p = chosen();
+	char text[256], low[32], high[32];
+	int i, sel = 0, can = p && !p->free && !p->mounted && !p->extended && strcmp(p->type, "bios");
+
+	pg.filling = 1;
+	text[0] = '\0';
+	if (p)
+		name_of(p, text, sizeof text);
+	WMSetLabelText(pg.name, text);
+	while (WMGetPopUpButtonNumberOfItems(pg.use) > 0)
+		WMRemovePopUpButtonItem(pg.use, 0);
+	for (i = 0; i < COUNT(uses); i++) {
+		WMAddPopUpButtonItem(pg.use, tr(uses[i][1]));
+		if (p && strcmp(p->use, uses[i][0]) == 0)
+			sel = i;
+	}
+	WMSetPopUpButtonSelectedItem(pg.use, sel);
+	WMSetPopUpButtonEnabled(pg.use, can);
+	while (WMGetPopUpButtonNumberOfItems(pg.format) > 0)
+		WMRemovePopUpButtonItem(pg.format, 0);
+	pg.format_count = sel = 0;
+	if (p && p->number) {
+		WMAddPopUpButtonItem(pg.format, tr("pt_keep"));
+		pg.format_values[pg.format_count++] = -1;
+	}
+	for (i = 0; can && i < COUNT(formats); i++) {
+		snprintf(text, sizeof text, "%s %s", tr("pt_format"), strcmp(formats[i], "vfat") ? formats[i] : "fat32");
+		WMAddPopUpButtonItem(pg.format, text);
+		if (strcmp(p->format, formats[i]) == 0)
+			sel = pg.format_count;
+		pg.format_values[pg.format_count++] = i;
+	}
+	if (pg.format_count)
+		WMSetPopUpButtonSelectedItem(pg.format, sel);
+	WMSetPopUpButtonEnabled(pg.format, can);
+	pg.low = pg.high = 0;
+	text[0] = '\0';
+	if (p && !p->free && disk_can_resize(p)) {
+		pg.low = p->min;
+		pg.high = disk_room(pg.disk, part_index());
+		disk_size_text(pg.low, low, sizeof low);
+		disk_size_text(pg.high, high, sizeof high);
+		snprintf(text, sizeof text, "%s %s   %s %s", tr("pt_min"), low, tr("pt_max"), high);
+	} else if (p && p->mounted) {
+		snprintf(text, sizeof text, "%s", tr("pt_mounted"));
+	} else if (p && !p->free && strcmp(p->fs, "ntfs") == 0 && !*p->format && p->number) {
+		snprintf(text, sizeof text, "%s", tr("pt_ntfs_fixed"));
+	} else if (p && !p->free) {
+		snprintf(text, sizeof text, "%s", tr("pt_fixed"));
+	} else if (p) {
+		snprintf(text, sizeof text, "%s", tr("pt_free_hint"));
+	}
+	WMSetLabelText(pg.range, pg.why ? tr(pg.why) : text);
+	WMSetTextFieldEditable(pg.size, pg.high > pg.low);
+	WMSetSliderValue(pg.slider, 0);
+	show_size(p ? p->size : 0);
+	pg.filling = 0;
+}
+
+/* --- everything --- */
+static void show(void)
+{
+	const Disk *d;
+	const DiskPart *p;
+	char text[512], size[32];
+	int i, pending;
+
+	if (pg.disk >= disks_count())
+		pg.disk = 0;
+	d = disks_get(pg.disk);
+	while (WMGetPopUpButtonNumberOfItems(pg.device) > 0)
+		WMRemovePopUpButtonItem(pg.device, 0);
+	for (i = 0; i < disks_count(); i++) {
+		const Disk *o = disks_get(i);
+
+		disk_size_text(o->size, size, sizeof size);
+		snprintf(text, sizeof text, "%s  (%s)  %s", o->path, size, o->model);
+		WMAddPopUpButtonItem(pg.device, text);
+	}
+	if (d)
+		WMSetPopUpButtonSelectedItem(pg.device, pg.disk);
+	pg.count = disk_segments(pg.disk, pg.seg, pg.index, MAX_SEGMENTS);
+	if (pg.chosen >= pg.count)
+		pg.chosen = pg.count - 1;
+	if (pg.chosen < 0 && pg.count)
+		pg.chosen = 0;
+	WMClearList(pg.table);
+	for (i = 0; i < pg.count; i++)
+		WMInsertListItem(pg.table, i, "");
+	if (pg.chosen >= 0)
+		WMSelectListItem(pg.table, pg.chosen);
+	WMRedisplayWidget(pg.bar);
+	if (!pg.why)
+		pg.why = disks_state() == DisksLoading ? "pt_loading" : disks_state() == DisksFailed ? "need_disk" :
+			d && strcmp(d->table, "none") == 0 ? "pt_no_table" : NULL;
+	show_chosen();
+	p = chosen();
+	wmos_enable_button(pg.create, p && p->free && !p->logical);
+	wmos_enable_button(pg.remove, p && !p->free && !p->mounted && !p->logical);
+	wmos_enable_button(pg.undo, disks_can_undo());
+	pending = disks_pending(text, sizeof text);
+	wmos_enable_button(pg.reset, pending > 0);
+	wmos_enable_button(pg.wipe, d != NULL);
+	wmos_enable_button(pg.whole, d != NULL);
+	wmos_enable_button(pg.beside, d && pg.count > 0);
+	snprintf(size, sizeof size, "%d", pending);
+	{
+		char line[900], words[800];
+
+		describe(text, words, sizeof words);
+		snprintf(line, sizeof line, "%s %s%s%s", size, tr("pt_pending"), pending ? ":  " : "", words);
+		WMSetLabelText(pg.pending, line);
+	}
+}
+
+static void done(const char *why)
+{
+	pg.why = why;
+	show();
+}
+
+static void loaded(void *data)
+{
+	(void)data;
+	pg.why = NULL;
+	show();
+}
+
+/* --- actions --- */
+static void row_chosen(WMWidget *w, void *data)
+{
+	int row = WMGetListSelectedItemRow((WMList *)w);
+
+	(void)data;
+	if (row < 0 || row >= pg.count || row == pg.chosen)
+		return;
+	pg.chosen = row;
+	pg.why = NULL;
+	show();
+}
+
+static void bar_pressed(WMEvent *event, void *data)
+{
+	int x[MAX_SEGMENTS], w[MAX_SEGMENTS], i;
+
+	(void)data;
+	spread((int)WMWidgetWidth(pg.bar) - 4, x, w);
+	for (i = 0; i < pg.count; i++)
+		if (w[i] && event->x - 2 >= x[i] && event->x - 2 < x[i] + w[i]) {
+			pg.chosen = i;
+			pg.why = NULL;
+			show();
+			return;
+		}
+}
+
+static void device_chosen(WMWidget *w, void *data)
+{
+	(void)data;
+	pg.disk = WMGetPopUpButtonSelectedItem((WMPopUpButton *)w);
+	pg.chosen = -1;
+	pg.why = NULL;
+	show();
+}
+
+/* the first thing that is missing is what a new partition is for */
+static const char *next_use(void)
+{
+	return disks_root() < 0 ? "/" : "";
+}
+
+static void do_create(WMWidget *w, void *data)
+{
+	const DiskPart *p = chosen();
+	const char *why;
+	int part = -1, i;
+
+	(void)w;
+	(void)data;
+	if (!p || !p->free)
+		return;
+	why = disk_create(pg.disk, p->start, p->size, next_use(), wmos_get(&pg.app->cfg, "filesystem"), &part);
+	done(why);
+	for (i = 0; !why && i < pg.count; i++)
+		if (pg.index[i] == part) {
+			pg.chosen = i;
+			show();
+		}
+}
+
+static void do_remove(WMWidget *w, void *data)
+{
+	(void)w;
+	(void)data;
+	done(disk_delete(pg.disk, part_index()));
+}
+
+static void do_undo(WMWidget *w, void *data)
+{
+	(void)w;
+	(void)data;
+	disks_undo();
+	done(NULL);
+}
+
+static void do_reset(WMWidget *w, void *data)
+{
+	(void)w;
+	(void)data;
+	disks_reset();
+	done(NULL);
+}
+
+static void do_wipe(WMWidget *w, void *data)
+{
+	(void)w;
+	(void)data;
+	pg.chosen = -1;
+	done(disk_new_table(pg.disk));
+}
+
+static void do_auto(WMWidget *w, void *data)
+{
+	const char *why = disk_auto(pg.disk, &pg.app->cfg, wmos_has_uefi(), data != NULL);
+	int i;
+
+	(void)w;
+	done(why);
+	for (i = 0; !why && i < pg.count; i++)
+		if (strcmp(pg.seg[i].use, "/") == 0) {
+			pg.chosen = i;
+			show();
+		}
+}
+
+static void use_chosen(WMWidget *w, void *data)
+{
+	int i = WMGetPopUpButtonSelectedItem((WMPopUpButton *)w);
+
+	(void)data;
+	if (!pg.filling && i >= 0)
+		done(disk_set_use(pg.disk, part_index(), uses[i][0]));
+}
+
+static void format_chosen(WMWidget *w, void *data)
+{
+	int i = WMGetPopUpButtonSelectedItem((WMPopUpButton *)w);
+
+	(void)data;
+	if (!pg.filling && i >= 0 && i < pg.format_count)
+		done(disk_set_format(pg.disk, part_index(), pg.format_values[i] < 0 ? "" : formats[pg.format_values[i]]));
+}
+
+static void slid(WMWidget *w, void *data)
+{
+	long long size;
+
+	(void)data;
+	if (pg.filling || pg.high <= pg.low)
+		return;
+	size = pg.low + (long long)((double)(pg.high - pg.low) * WMGetSliderValue((WMSlider *)w) / STEPS);
+	done(disk_resize(pg.disk, part_index(), WMGetSliderValue((WMSlider *)w) == STEPS ? pg.high : size));
+}
+
+/* Return in the size takes it, not goes on */
+int wmos_disk_field(WMTextField *t)
+{
+	char *text;
+	long long v;
+
+	if (!t || t != pg.size)
+		return 0;
+	text = WMGetTextFieldText(t);
+	v = text ? atoll(text) : 0;
+	if (text)
+		wfree(text);
+	if (v > 0 && v < 1LL << 33)
+		done(disk_resize(pg.disk, part_index(), v * DISK_MIB));
+	else
+		done(NULL);
+	return 1;
+}
+
+/* --- the page --- */
+static WMButton *button(WMBox *line, const char *text, WMAction *action, void *data)
+{
+	WMButton *b = WMCreateButton(line, WBTMomentaryPush);
+
+	WMSetButtonText(b, tr(text));
+	WMSetButtonAction(b, action, data);
+	WMAddBoxWidget(line, b, False, False);
+	return b;
+}
+
+static WMLabel *label(WMBox *box, WMFont *font, int wraps)
+{
+	WMLabel *l = WMCreateLabel(box);
+
+	if (font)
+		WMSetLabelFont(l, font);
+	WMSetLabelWraps(l, wraps != 0);
+	WMAddBoxWidget(box, l, False, True);
+	return l;
+}
+
+static void caption(WMBox *line, const char *text)
+{
+	WMLabel *l = WMCreateLabel(line);
+
+	WMSetLabelText(l, tr(text));
+	WMAddBoxWidget(line, l, False, False);
+}
+
+void wmos_disk_build(WMOSApp *app, WMBox *box)
+{
+	WMBox *line;
+
+	pg.app = app;
+	line = WMCreateRowBox(box);
+	pg.whole = button(line, "pt_whole", do_auto, NULL);
+	pg.beside = button(line, "pt_beside", do_auto, app);
+	pg.device = WMCreatePopUpButton(line);
+	WMSetPopUpButtonAction(pg.device, device_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.device, 120, 0);
+	WMAddBoxWidget(line, pg.device, True, True);
+	WMAddBoxWidget(box, line, False, True);
+
+	line = WMCreateRowBox(box);
+	pg.create = button(line, "pt_create", do_create, NULL);
+	pg.remove = button(line, "pt_delete", do_remove, NULL);
+	pg.wipe = button(line, "pt_wipe", do_wipe, NULL);
+	pg.undo = button(line, "pt_undo", do_undo, NULL);
+	pg.reset = button(line, "pt_reset", do_reset, NULL);
+	WMAddBoxWidget(box, line, False, True);
+
+	pg.bar = WMCreateDrawingArea(box);
+	WMSetWidgetPreferredSize(pg.bar, 200, BAR_HEIGHT);
+	WMSetViewPaintProc(WMWidgetView(pg.bar), paint_bar, NULL);
+	WMCreateEventHandler(WMWidgetView(pg.bar), ButtonPressMask, bar_pressed, NULL);
+	WMAddBoxWidget(box, pg.bar, False, True);
+
+	{
+		WMWidget *header = WMCreateDrawingArea(box);
+
+		WMSetWidgetPreferredSize(header, 200, 18);
+		WMSetViewPaintProc(WMWidgetView(header), paint_header, NULL);
+		WMAddBoxWidget(box, header, False, True);
+	}
+	pg.table = WMCreateList(box);
+	WMSetListOverlayScroller(pg.table, True);
+	WMSetListUserDrawProc(pg.table, draw_row);
+	WMSetListUserDrawItemHeight(pg.table, ROW);
+	WMSetListAction(pg.table, row_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.table, 300, 3 * ROW + 8);
+	WMAddBoxWidget(box, pg.table, True, True);
+
+	line = WMCreateRowBox(box);
+	pg.name = WMCreateLabel(line);
+	WMSetLabelFont(pg.name, app->bold_font);
+	WMSetWidgetPreferredSize(pg.name, 110, 0);
+	WMAddBoxWidget(line, pg.name, False, False);
+	caption(line, "pt_use");
+	pg.use = WMCreatePopUpButton(line);
+	WMSetPopUpButtonAction(pg.use, use_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.use, 170, 0);
+	WMAddBoxWidget(line, pg.use, True, True);
+	pg.format = WMCreatePopUpButton(line);
+	WMSetPopUpButtonAction(pg.format, format_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.format, 190, 0);
+	WMAddBoxWidget(line, pg.format, True, True);
+	WMAddBoxWidget(box, line, False, True);
+
+	line = WMCreateRowBox(box);
+	caption(line, "pt_size");
+	pg.size = WMCreateTextField(line);
+	WMSetWidgetPreferredSize(pg.size, 90, 0);
+	WMAddBoxWidget(line, pg.size, False, False);
+	pg.slider = WMCreateSlider(line);
+	WMSetSliderMinValue(pg.slider, 0);
+	WMSetSliderMaxValue(pg.slider, STEPS);
+	WMSetSliderContinuous(pg.slider, False);
+	WMSetSliderAction(pg.slider, slid, NULL);
+	WMSetWidgetPreferredSize(pg.slider, 120, 16);
+	WMAddBoxWidget(line, pg.slider, True, True);
+	WMAddBoxWidget(box, line, False, True);
+	pg.range = label(box, NULL, 1);
+	WMSetLabelTextColor(pg.range, WMSecondaryTextColor(app->scr));
+	pg.pending = label(box, NULL, 1);
+	WMSetWidgetPreferredSize(pg.range, 0, 2 * WMFontHeight(WMDefaultSystemFont(app->scr)));
+	WMSetWidgetPreferredSize(pg.pending, 0, 2 * WMFontHeight(WMDefaultSystemFont(app->scr)));
+
+	disks_start(loaded, NULL);
+	show();
+}
+
+static void keep_plan(WMOSApp *app)
+{
+	char plan[WMOS_VALUE];
+	const Disk *d = disks_get(disks_root());
+
+	disks_plan(plan, sizeof plan);
+	wmos_set(&app->cfg, "partition_plan", d ? plan : "");
+	wmos_set(&app->cfg, "disk_device", d ? d->path : "");
+}
+
+void wmos_disk_close(WMOSApp *app)
+{
+	keep_plan(app);
+	disks_stop();
+	pg.size = NULL;
+}
+
+const char *wmos_disk_check(WMOSApp *app)
+{
+	const char *why = disks_check(&app->cfg, wmos_has_uefi());
+
+	keep_plan(app);
+	if (!why && !*wmos_get(&app->cfg, "partition_plan"))
+		why = "pt_full";
+	return why ? tr(why) : NULL;
+}
+
+void wmos_disk_summary(WMOSApp *app, char *buf, size_t size)
+{
+	char list[640], words[700];
+
+	(void)app;
+	disks_pending(list, sizeof list);
+	describe(list, words, sizeof words);
+	snprintf(buf, size, "%s:  %s", tr("disk"), words);
+}

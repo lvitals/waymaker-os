@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Waymaker OS Installer
+Name[pt_BR]=Instalador do Waymaker OS
+Name[es]=Instalador de Waymaker OS
+Comment=Install Waymaker OS on this computer
+Comment[pt_BR]=Instala o Waymaker OS neste computador
+Exec=/usr/bin/wmos-installer
+Icon=waymaker-os-installer
+Terminal=false
+Categories=System;
+StartupNotify=true
+StartupWMClass=wmos-installer

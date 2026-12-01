@@ -1,0 +1,14 @@
+disk	/dev/sda	512110190592	gpt	1048576	512109060096	Samsung SSD 860	sata	111
+part	/dev/sda1	/dev/sda	1	1048576	104857600	vfat	SYSTEM	31457280	104857600	Windows EFI	primary	free
+part	/dev/sda2	/dev/sda	2	105906176	16777216			-1	16777216	Windows reserved	primary	free
+part	/dev/sda3	/dev/sda	3	122683392	511302434816	ntfs	Windows	103079215104	118111600640	Windows	primary	free
+part	/dev/sda4	/dev/sda	4	511425118208	683671552	ntfs	WinRE	524288000	683671552	Windows recovery	primary	free
+disk	/dev/sdb	1000204886016	gpt	1048576	1000203091968	WD Blue	sata	222
+part	/dev/sdb1	/dev/sdb	1	1048576	644245094400	ext4	dados	214748364800	236223201280		primary	free
+part	/dev/sdb2	/dev/sdb	2	644246142976	53687091200	ext4		1073741824	2147483648	Debian	primary	mounted
+disk	/dev/sdc	64023257088	none	1048576	64022904832	Kingston	usb	333
+disk	/dev/sdd	107374182400	dos	1048576	107374182400	Old	sata	444
+part	/dev/sdd1	/dev/sdd	1	1048576	53687091200	ntfs	C	21474836480	53687091200	Windows	primary	free
+part	/dev/sdd2	/dev/sdd	2	53688139776	32212254720			-1	32212254720		extended	free
+part	/dev/sdd5	/dev/sdd	5	53690236928	10737418240	ext4		1073741824	2147483648		logical	free
+part	/dev/sdd6	/dev/sdd	6	64428703744	10737418240	btrfs		1073741824	3221225472		logical	free

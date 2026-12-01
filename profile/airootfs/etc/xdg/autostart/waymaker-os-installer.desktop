@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Waymaker OS Installer
+Comment=Graphical Arch installer for Waymaker OS
+Exec=/usr/bin/wmos-installer
+Terminal=false
+X-GNOME-Autostart-enabled=true

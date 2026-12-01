@@ -1,0 +1,88 @@
+# Live environment packages for Waymaker OS (x86_64)
+# Minimal set aimed at weak hardware; still enough to install Arch.
+
+base
+linux
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio
+mkinitcpio-archiso
+mkinitcpio-nfs-utils
+nbd
+systemd-resolvconf
+zsh
+efibootmgr
+syslinux
+memtest86+
+memtest86+-efi
+edk2-shell
+
+# Install / disk tooling
+arch-install-scripts
+parted
+gptfdisk
+dosfstools
+e2fsprogs
+btrfs-progs
+xfsprogs
+f2fs-tools
+ntfs-3g
+ntfsprogs
+lvm2
+cryptsetup
+mdadm
+squashfs-tools
+pv
+rsync
+reflector
+
+# Networking
+networkmanager
+iwd
+wpa_supplicant
+wireless_tools
+iw
+openssh
+curl
+wget
+
+# CLI comfort (keep lean)
+sudo
+nano
+vim
+less
+tmux
+git
+jq
+dialog
+terminus-font
+
+# Firmware helpers
+sof-firmware
+mobile-broadband-provider-info
+modemmanager
+
+# Wayland + Waymaker live session (installer UI)
+wayland
+wlroots0.20
+libxkbcommon
+libinput
+pixman
+libdrm
+mesa
+seatd
+libsodium
+xorg-xwayland
+noto-fonts
+ttf-dejavu
+pipewire
+pipewire-alsa
+pipewire-pulse
+wireplumber
+
+# Names, descriptions and icons of the programs (the installer lists them)
+archlinux-appstream-data
+
+# Local package from waymaker-local repo
+waymaker-git

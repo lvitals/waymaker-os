@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Waymaker OS Installer: the system going down into a disk.
+     SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef1f6"/><stop offset="1" stop-color="#aeb6c6"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7d889f"/><stop offset="1" stop-color="#4b556b"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6f8fe8"/><stop offset="1" stop-color="#2f4fb0"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="64" cy="117" rx="52" ry="6" fill="#000000" fill-opacity="0.18"/>
+  <path d="M26 62 L102 62 L118 90 L10 90 Z" fill="url(#lid)" stroke="#3c4458" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M38 69 L90 69 L98 83 L30 83 Z" fill="#59637a" fill-opacity="0.35"/>
+  <path d="M10 90 L118 90 L118 108 Q118 114 112 114 L16 114 Q10 114 10 108 Z" fill="url(#front)" stroke="#3c4458" stroke-width="2.5" stroke-linejoin="round"/>
+  <rect x="20" y="99" width="46" height="5" rx="2.5" fill="#2c3344"/>
+  <rect x="20" y="99" width="30" height="5" rx="2.5" fill="#7fd68b"/>
+  <circle cx="104" cy="101.5" r="4" fill="#7fd68b" stroke="#2c3344" stroke-width="1.5"/>
+  <path d="M49 10 L79 10 Q82 10 82 13 L82 42 L98 42 Q102 42 99.500 45 L67 77 Q64 80 61 77 L28.500 45 Q26 42 30 42 L46 42 L46 13 Q46 10 49 10 Z" fill="url(#arrow)" stroke="#1f3475" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M51 15 L77 15 L77 21 L51 21 Z" fill="#ffffff" fill-opacity="0.30"/>
+  <path d="M53 29 L58 46 L64 33 L70 46 L75 29" fill="none" stroke="#ffffff" stroke-width="4.500" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

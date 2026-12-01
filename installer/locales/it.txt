@@ -1,0 +1,26 @@
+# Waymaker OS installer — Italian (partial; missing keys fall back to key name)
+app_title=Installatore Waymaker OS
+back=Indietro
+next=Avanti
+install=Installa
+ok=OK
+language=Lingua
+ui_language=Lingua installatore
+locale=Locale di sistema
+keymap=Layout tastiera
+timezone=Fuso orario
+mirror_region=Regione mirror
+disk=Disco
+disk_device=Disco di destinazione
+filesystem=Filesystem
+encrypt_disk=Cifra root con LUKS
+swap_zram=Abilita swap zram
+bootloader=Bootloader
+hostname=Hostname
+username=Utente
+user_admin=Aggiungi wheel (sudo)
+network_mode=Configurazione di rete
+enable_ntp=Abilita NTP
+review=Rivedi e installa
+install_failed_title=Installazione non riuscita
+install_done_title=Installazione completata

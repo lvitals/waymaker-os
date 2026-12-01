@@ -1,0 +1,26 @@
+# Waymaker OS installer — German
+app_title=Waymaker OS Installer
+back=Zurück
+next=Weiter
+install=Installieren
+ok=OK
+language=Sprache
+ui_language=Installersprache
+locale=Systemlocale
+keymap=Tastaturlayout
+timezone=Zeitzone
+mirror_region=Spiegelregion
+disk=Festplatte
+disk_device=Zieldatenträger
+filesystem=Dateisystem
+encrypt_disk=Root mit LUKS verschlüsseln
+swap_zram=zram-Swap aktivieren (empfohlen bei wenig RAM)
+bootloader=Bootloader
+hostname=Hostname
+username=Benutzername
+user_admin=Benutzer in wheel (sudo)
+network_mode=Netzwerkeinrichtung
+enable_ntp=NTP aktivieren
+review=Prüfen und installieren
+install_failed_title=Installation fehlgeschlagen
+install_done_title=Installation abgeschlossen

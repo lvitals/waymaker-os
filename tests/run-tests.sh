@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+# Unit / smoke tests for Waymaker OS tooling (no root, no full ISO).
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+pass=0
+fail=0
+
+run() {
+	local name="$1"
+	shift
+	printf 'TEST: %s ... ' "$name"
+	if "$@" >/tmp/wmos-test-out.txt 2>/tmp/wmos-test-err.txt; then
+		echo OK
+		pass=$((pass + 1))
+	else
+		echo FAIL
+		sed -n '1,40p' /tmp/wmos-test-err.txt >&2 || true
+		fail=$((fail + 1))
+	fi
+}
+
+run help_text "$ROOT/waymaker-os.sh" --help
+run normalize_arch bash -c 'source lib/common.sh; [[ $(normalize_arch 64) == x86_64 ]]'
+run normalize_arch32 bash -c 'source lib/common.sh; [[ $(normalize_arch 32) == i686 ]]'
+run arch_list_all bash -c 'source lib/common.sh; [[ $(arch_list all | wc -l) -eq 2 ]]'
+run locales_en test -f installer/locales/en.txt
+run locales_pt test -f installer/locales/pt_BR.txt
+run packages_64 test -f profile/packages.x86_64
+run packages_32 test -f profile/packages.i686
+run target_pkgs test -f target/packages.waymaker
+chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh \
+	profile/airootfs/usr/bin/* 2>/dev/null || true
+run install_script test -x installer/scripts/wmos-install.sh
+run install_help installer/scripts/wmos-install.sh --help
+run config_defaults bash -c '
+  python - <<PY
+import re, pathlib
+c = pathlib.Path("installer/src/config.c").read_text()
+assert "linux-lts" in c
+assert "waymaker" in c
+assert "swap_zram" in c
+print("ok")
+PY
+'
+run no_de_choice bash -c '
+  ! grep -Eiq "gnome|plasma|xfce|desktop environment selection" installer/src/pages.c
+  grep -q "\"desktop\", \"waymaker\"" installer/src/config.c
+'
+run i18n_keys bash -c '
+  # Every key in en.txt should exist in pt_BR.txt
+  while IFS= read -r line; do
+    [[ "$line" =~ ^#|^$ ]] && continue
+    key="${line%%=*}"
+    grep -q "^${key}=" installer/locales/pt_BR.txt || { echo missing "$key"; exit 1; }
+  done < installer/locales/en.txt
+'
+
+run no_root_required bash -c '! grep -rnE "need_root|re-run with sudo" lib waymaker-os.sh'
+run iso_backend_podman bash -c 'source lib/build-iso.sh; podman() { :; }; [[ $(WMOS_ISO_BACKEND=podman iso_backend) == podman ]]'
+run iso_backend_invalid bash -c 'source lib/build-iso.sh; ! (WMOS_ISO_BACKEND=bogus iso_backend)'
+
+run mirror_country bash -c 'source lib/build-iso.sh; unset WMOS_MIRROR_COUNTRY
+  [[ $(LC_ALL=pt_BR.UTF-8 mirror_country) == BR && -z $(LC_ALL=C mirror_country) ]]'
+run mirror_fallback bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
+  source lib/build-iso.sh; rank_with_reflector() { return 1; }; rank_with_rankmirrors() { echo "Server = x"; }
+  rank_mirrors; grep -q "Server = x" "$WMOS_MIRRORLIST"'
+# Read-only leftovers must not break the smoke boot, and a kernel that cannot be
+# extracted must fail it instead of booting a stale one.
+run smoke_stale_kernel bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
+  export WMOS_OUT_DIR="$WMOS_WORK_DIR"; source lib/qemu.sh
+  need_cmd() { :; }; prepare_qemu_disk() { echo disk; }; qemu_bin_for_arch() { echo fakeqemu; }
+  fakeqemu() { echo "waymaker-live login:"; exec sleep 20; }
+  old="$WMOS_WORK_DIR/smoke-boot-x86_64/waymaker/boot"; mkdir -p "$old"; echo stale >"$old/k"; chmod 555 "$old"
+  touch "$WMOS_OUT_DIR/$(iso_name_for x86_64)"
+  bsdtar() { echo new; }; qemu_smoke_boot x86_64 || exit 1
+  [[ $(cat "$WMOS_WORK_DIR/smoke-boot-x86_64/vmlinuz-linux") == new ]] || exit 1
+  bsdtar() { return 1; }; ! (qemu_smoke_boot x86_64 || exit 1)'
+run build_lock bash -c '
+  export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
+  source lib/common.sh; lock_build
+  ! (exec 9>&-; lock_build)
+'
+
+# The backend refuses what would break an install before touching a disk.
+cfg_check() { printf '%s' "$1" >/tmp/wmos-cfg-check.json; installer/scripts/wmos-install.sh --check --config /tmp/wmos-cfg-check.json; }
+export -f cfg_check
+run config_ok bash -c 'cfg_check "{\"user_password\":\"abcd\"}"'
+run config_no_password bash -c '! cfg_check "{}"'
+run config_bad_value bash -c '! cfg_check "{\"user_password\":\"abcd\",\"filesystem\":\"ntfs; rm\"}"'
+run config_root_user bash -c '! cfg_check "{\"user_password\":\"abcd\",\"username\":\"root\"}"'
+run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
+run i686_pkgbuilds bash -c 'bash -n target/i686/wlroots0.20/PKGBUILD && bash -n target/i686/libdisplay-info/PKGBUILD'
+
+# The paths compiled in must be those of the package (WPrefs finds its icons by them).
+run build_prefix bash -c 'for f in lib/build-waymaker.sh lib/build-i686.sh target/PKGBUILD.waymaker-git; do
+	grep -Eq "make .*-j.* PREFIX=/usr" "$f" || exit 1; done'
+run reboot_guard grep -q "may_reboot() && fork" installer/src/app.c
+run install_guard grep -q "d /run/archiso" installer/scripts/wmos-install.sh
+
+# Nothing of Waymaker OS is installed in /usr/local (the builder container's wrapper is not part of it).
+run live_prefix bash -c '! grep -rnE "/usr/local/(bin/(wmos|waymaker)|share/waymaker)" lib installer/src installer/scripts installer/data profile
+	[[ ! -e profile/airootfs/usr/local && -f profile/airootfs/usr/bin/waymaker-os-autostart ]]'
+
+# Self-contained: only this tree, the package repositories and git.
+run self_contained bash -c '! grep -rnE "/home/[a-z]+/workspaces|(ROOT\}?|\.\.)/\.\./?(waymaker|wmaker|archinstall)" \
+	--include="*" lib installer/src installer/scripts installer/Makefile target qemu profile waymaker-os.sh
+	! grep -nE "(grep|cp|-v).* /etc/pacman.d/mirrorlist" lib/mirrors.sh'
+
+# vendor:device:driver, arch, choice -> packages
+gfx_is() {
+	local d n=0 c arch="$1" choice="$2" cards="$3" want="$4" got
+	d="$(mktemp -d)"; mkdir "$d/pci" "$d/drv"
+	for c in $cards; do
+		IFS=: read -r v i drv <<<"$c"; n=$((n + 1)); mkdir "$d/pci/$n" "$d/drv/$drv" 2>/dev/null || true
+		echo 0x030000 >"$d/pci/$n/class"; echo "0x$v" >"$d/pci/$n/vendor"; echo "0x$i" >"$d/pci/$n/device"
+		ln -s "$d/drv/$drv" "$d/pci/$n/driver"
+	done
+	got="$(WMOS_ARCH="$arch" WMOS_PCI_DIR="$d/pci" bash installer/scripts/wmos-gfx.sh packages "$choice" linux-lts | paste -sd' ')" || got=refused
+	rm -rf "$d"
+	[[ "$got" == "$want" ]] || { echo "$*: got '$got'" >&2; return 1; }
+}
+gfx_table() {
+	local h="vulkan-intel intel-media-driver" q="libvpl vpl-gpu-rt" o=libva-intel-driver r=0
+	gfx_is x86_64 auto "8086:5916:i915 10de:134d:nouveau" "mesa $h vulkan-nouveau" || r=1	# Kaby Lake + 940MX
+	gfx_is x86_64 auto 8086:27a2:i915 "mesa" || r=1				# 945GM
+	gfx_is x86_64 auto 8086:2a42:i915 "mesa $o" || r=1			# GM45
+	gfx_is x86_64 auto 8086:0116:i915 "mesa $o" || r=1			# Sandy Bridge
+	gfx_is x86_64 auto 8086:0a16:i915 "mesa vulkan-intel $o" || r=1		# Haswell
+	gfx_is x86_64 auto 8086:0f31:i915 "mesa vulkan-intel $o" || r=1		# Bay Trail
+	gfx_is x86_64 auto 8086:5a84:i915 "mesa $h" || r=1			# Apollo Lake
+	gfx_is x86_64 auto 8086:1616:i915 "mesa $h" || r=1			# Broadwell
+	gfx_is x86_64 auto 8086:9a49:i915 "mesa $h $q" || r=1			# Tiger Lake
+	gfx_is x86_64 auto 8086:ffff:xe "mesa $h $q" || r=1			# not known yet
+	gfx_is x86_64 auto 1002:9440:radeon "mesa" || r=1			# before GCN
+	gfx_is x86_64 auto 1002:73bf:amdgpu "mesa vulkan-radeon" || r=1
+	gfx_is x86_64 auto 1af4:1050:virtio-pci "mesa" || r=1
+	gfx_is x86_64 auto "" "mesa" || r=1
+	gfx_is x86_64 auto 10de:0dc4:nouveau "mesa" || r=1			# Fermi
+	gfx_is x86_64 auto 10de:1180:nouveau "mesa vulkan-nouveau" || r=1	# Kepler
+	gfx_is x86_64 nvidia 10de:134d:nouveau refused || r=1
+	gfx_is x86_64 nvidia 10de:1b80:nouveau refused || r=1			# Pascal
+	gfx_is x86_64 nvidia "8086:9a49:i915 10de:2504:nouveau" \
+		"mesa $h $q nvidia-open-dkms linux-lts-headers libva-nvidia-driver" || r=1
+	gfx_is i686 nvidia 10de:2504:nouveau refused || r=1
+	gfx_is i686 auto 8086:9a49:i915 "mesa vulkan-intel $o" || r=1
+	gfx_is i686 auto 8086:2572:i915 "mesa" || r=1				# 865G
+	gfx_is i686 auto 10de:134d:nouveau "mesa" || r=1
+	return $r
+}
+run gfx_packages gfx_table
+
+# A mirror that crawls is left; what was complete is kept; a good one is not disturbed.
+download_stall() {
+	local d r=0
+	d="$(mktemp -d)"; mkdir "$d/bin"; printf 'Server = slow\nServer = good\n' >"$d/mirrors"
+	cat >"$d/bin/pacman" <<'PAC'
+#!/bin/bash
+c="$FAKE/root/var/cache/pacman/pkg"; echo "Total Download Size:  4.00 MiB"
+if grep -m1 Server "$FAKE/mirrors" | grep -q slow; then
+	mkdir -p "$c/download-x"; echo done >"$c/download-x/a.pkg.tar.zst"; echo half >"$c/download-x/b.pkg.tar.zst.part"
+	exec sleep 60
+fi
+dd if=/dev/zero of="$c/b.pkg.tar.zst" bs=1M count=4 status=none; sleep 2
+PAC
+	chmod +x "$d/bin/pacman"
+	FAKE="$d" PATH="$d/bin:$PATH" WMOS_STALL_SECONDS=2 WMOS_MIRRORLIST_FILE="$d/mirrors" WMOS_PACMAN_LOG="$d/log" \
+		timeout 40 bash -euo pipefail -c 'log() { echo "$*"; }; progress() { echo "@@PROGRESS $*"; }
+		source installer/scripts/wmos-download.sh; download_packages "$FAKE/root" conf x' >"$d/out" || r=1
+	cat "$d/out" >&2
+	grep -q 'Slow mirror.*slow' "$d/out" && [[ "$(grep -c 'attempt' "$d/out")" == 1 ]] || r=2
+	[[ "$(head -n1 "$d/mirrors")" == "Server = good" && -f "$d/root/var/cache/pacman/pkg/a.pkg.tar.zst" ]] || r=3
+	grep -q '@@PROGRESS 45 stage_download' "$d/out" || r=4
+	[[ -z "$(compgen -G "$d/root/var/cache/pacman/pkg/download-*")" ]] || r=5
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run download_stall download_stall
+
+run net_units make -s -C installer LIBWINGS_INC="$ROOT/vendor/waymaker/libwings/include" \
+	LIBWINGS_LIB="$ROOT/vendor/waymaker/libwings" check_net
+
+# Names, descriptions and categories come from the catalog, in the language asked for.
+packages_list() {
+	local d r=0
+	d="$(mktemp -d)"; mkdir -p "$d/bin" "$d/swcatalog/xml"
+	cp tests/fake-pacman "$d/bin/pacman"; chmod +x "$d/bin/pacman"
+	gzip -c tests/data/catalog.xml >"$d/swcatalog/xml/extra.xml.gz"; printf '[options]\n' >"$d/pacman.conf"
+	export WMOS_PACKAGES_DB="$d/db" WMOS_CATALOG="$d/swcatalog" WMOS_PACMAN_CONF="$d/pacman.conf" PATH="$d/bin:$PATH"
+	bash installer/scripts/wmos-packages.sh sync || r=1
+	bash installer/scripts/wmos-packages.sh list pt_BR >"$d/pt"; bash installer/scripts/wmos-packages.sh list en >"$d/en"
+	cat "$d/pt" >&2
+	grep -qP '^app\tfirefox\tFirefox\tNavegador & mais\t.*/firefox.jxl\t Network WebBrowser $' "$d/pt" || r=2
+	grep -qP '^app\tfirefox\tFirefox\tWeb browser\t' "$d/en" || r=3
+	grep -qP '^app\tgimp\tGIMP\t' "$d/en" || r=4		# the shortest name of the package
+	grep -qP '^package\tlibgimp\t' "$d/en" && grep -qP '^group\tgnome\t' "$d/en" || r=5
+	! grep -q 'notinrepo' "$d/en" || r=6
+	[[ "$(bash installer/scripts/wmos-packages.sh resolve gimp)" == $'42\t1048576' ]] || r=7
+	! bash installer/scripts/wmos-packages.sh resolve missing 2>"$d/err" && grep -qx 'target not found: missing' "$d/err" || r=8
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run packages_list bash -c "$(declare -f packages_list); packages_list"
+
+run disks_model make -s -C installer LIBWINGS_INC="$ROOT/vendor/waymaker/libwings/include" \
+	LIBWINGS_LIB="$ROOT/vendor/waymaker/libwings" check_disks
+run disks_script bash -n installer/scripts/wmos-disks.sh
+# What tools say never passes for a partition: the result has an output of its own, and is checked.
+disks_output() {
+	local d r=0
+	d="$(mktemp -d)"
+	sed -n '/^apply)/,/;;/p' installer/scripts/wmos-disks.sh >"$d/case"
+	{
+		echo 'parse() { :; }; check() { echo noise of check; }'
+		echo 'apply() { echo "/dev/vda: calling ioctl to re-read partition table: Success"; echo "use /dev/x / ext4" >&3; }'
+		echo 'case apply in'; cat "$d/case"; echo 'esac'
+	} >"$d/run"
+	[[ "$(bash "$d/run" apply plan 2>/dev/null)" == "use /dev/x / ext4" ]] || r=1
+	grep -q '"use %s %s %s' installer/scripts/wmos-disks.sh || grep -q "'use %s %s %s.n' .* >&3" installer/scripts/wmos-disks.sh || r=2
+	grep -q 'word" == use && -b "$part"' installer/scripts/wmos-install.sh || r=3
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run disks_output disks_output
+run disks_bad_plan bash -c '! bash installer/scripts/wmos-disks.sh check "table /dev/null gpt; touch /tmp/x" 2>/dev/null'
+
+# A disk open in another QEMU is not fought for; a small one grows and keeps what it has.
+qemu_disk() {
+	local d r=0 p
+	d="$(mktemp -d)"
+	(
+		export WMOS_WORK_DIR="$d" WMOS_OUT_DIR="$d" WMOS_QEMU_DISK_SIZE=1G
+		source lib/qemu.sh
+		[[ "$(prepare_qemu_disk x86_64)" == "$d/qemu-x86_64-disk.qcow2" ]] || exit 1
+		[[ "$(WMOS_QEMU_DISK_SIZE=2G prepare_qemu_disk x86_64)" == "$d/qemu-x86_64-disk.qcow2" ]] || exit 2
+		[[ "$(qemu-img info --output=json "$d/qemu-x86_64-disk.qcow2" | jq '."virtual-size"')" == 2147483648 ]] || exit 3
+		qemu-system-x86_64 -machine q35,accel=tcg -display none -serial none -monitor none -S -nic none \
+			-drive "file=$d/qemu-x86_64-disk.qcow2,if=virtio,format=qcow2" & p=$!
+		for ((i = 0; i < 50; i++)); do qemu-img info "$d/qemu-x86_64-disk.qcow2" >/dev/null 2>&1 || break; sleep 0.1; done
+		got="$(prepare_qemu_disk x86_64)" || true
+		kill "$p"; wait "$p" 2>/dev/null || true
+		[[ "$got" == "$d/qemu-x86_64-disk-2.qcow2" ]] || { echo "got $got" >&2; exit 4; }
+		[[ "$(prepare_qemu_disk x86_64)" == "$d/qemu-x86_64-disk.qcow2" ]] || exit 5
+	) || r=$?
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run qemu_disk qemu_disk
+
+# libwings is made again when its sources change, and only then.
+libwings_rebuilt() {
+	local d r=0
+	d="$(mktemp -d)"
+	(
+		export WMOS_VENDOR_DIR="$d" WMOS_WORK_DIR="$d/w"
+		mkdir -p "$d/waymaker/libwings"
+		printf 'libwings.a: ; echo x >>count; cp source $@\nclean: ; rm -f libwings.a\n' >"$d/waymaker/libwings/Makefile"
+		echo one >"$d/waymaker/libwings/source"
+		g() { git -C "$d/waymaker" -c user.name=t -c user.email=t@example.org "$@" >/dev/null; }
+		g init -q; echo count >"$d/waymaker/.gitignore"; g add -A; g commit -qm one
+		source lib/build-waymaker.sh
+		n() { wc -l <"$d/waymaker/libwings/count"; }
+		echo stale >"$d/waymaker/libwings/libwings.a"	# of unknown sources
+		build_libwings; [[ "$(cat "$d/waymaker/libwings/libwings.a")" == one && "$(n)" == 1 ]] || exit 1
+		build_libwings; [[ "$(n)" == 1 ]] || exit 2
+		echo two >"$d/waymaker/libwings/source"; g add -u; g commit -qm two
+		build_libwings; [[ "$(cat "$d/waymaker/libwings/libwings.a")" == two && "$(n)" == 2 ]] || exit 3
+		echo three >"$d/waymaker/libwings/source"
+		build_libwings; [[ "$(cat "$d/waymaker/libwings/libwings.a")" == three ]] || exit 4
+	) || r=$?
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run libwings_rebuilt libwings_rebuilt
+
+# A QEMU left behind would keep the build lock: stopping the script stops it.
+run qemu_not_orphan bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
+	export WMOS_OUT_DIR="$WMOS_WORK_DIR"
+	printf "#!/bin/bash\necho \$\$ >%s/pid; exec sleep 60\n" "$WMOS_WORK_DIR" >"$WMOS_WORK_DIR/fakeqemu"; chmod +x "$WMOS_WORK_DIR/fakeqemu"
+	bash -c "source lib/qemu.sh; lock_build; need_cmd() { :; }; prepare_qemu_disk() { echo d; }
+		qemu_bin_for_arch() { echo $WMOS_WORK_DIR/fakeqemu; }; extract_iso_kernel() { ISO_LABEL=x; }
+		touch \"$WMOS_OUT_DIR/\$(iso_name_for x86_64)\"; qemu_smoke_boot x86_64" & p=$!
+	for ((i = 0; i < 50; i++)); do [[ -s "$WMOS_WORK_DIR/pid" ]] && break; sleep 0.1; done
+	q="$(cat "$WMOS_WORK_DIR/pid")"; kill "$p"; wait "$p" 2>/dev/null
+	sleep 0.3; ! kill -0 "$q" 2>/dev/null && flock -n "$WMOS_WORK_DIR/.build.lock" true'
+
+# Optional: build installer if libwings is available locally
+if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
+	LIBWINGS_SRC="$ROOT/vendor/waymaker"
+	run build_installer make -C installer \
+		LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
+		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" all
+	run dump_config installer/wmos-installer --dump-config /tmp/wmos-cfg.json --lang en
+	run build_test_ui make -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
+		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" test_ui
+	run ui_keyboard bash -c 'd="$(mktemp -d)"; trap "rm -rf $d" EXIT
+		printf "/dev/test0\t/dev/test0 20G\n" >"$d/disks"
+		printf "#!/bin/sh\necho @@PROGRESS 40 stage_packages\necho hello\necho @@PROGRESS 100 stage_done\nrm -f \"\$2\"\n" >"$d/i"
+		chmod +x "$d/i"; mkdir "$d/bin"
+		for c in systemctl reboot poweroff shutdown; do
+			printf "#!/bin/sh\ntouch \"$d/rebooted\"\n" >"$d/bin/$c"; chmod +x "$d/bin/$c"; done
+		cp tests/fake-pacman "$d/bin/pacman"; chmod +x "$d/bin/pacman"
+		mkdir -p "$d/swcatalog/xml"; gzip -c tests/data/catalog.xml >"$d/swcatalog/xml/extra.xml.gz"
+		printf "[options]\n" >"$d/pacman.conf"
+		export WMOS_PACKAGES_DB="$d/db" WMOS_CATALOG="$d/swcatalog" WMOS_PACMAN_CONF="$d/pacman.conf"
+		cp tests/fake-nmcli "$d/bin/nmcli"
+		printf "#!/bin/sh\ntest -e \"$d/online\"\n" >"$d/bin/curl"; chmod +x "$d/bin/curl" "$d/bin/nmcli"
+		printf "Server = https://example.org/\$repo/os/\$arch\n" >"$d/mirrorlist"
+		export WMOS_DISKS_SCAN="$PWD/tests/data/disks.tsv" TEST_ONLINE_FILE="$d/online" WMOS_MIRRORLIST_FILE="$d/mirrorlist"
+		export PATH="$d/bin:$PATH"; WMOS_FAKE_DISKS="$d/disks" WMOS_INSTALL_SCRIPT="$d/i" timeout 60 installer/test_ui >&2 || exit 1
+		sleep 1; [[ ! -e "$d/rebooted" ]]'
+	run list_langs installer/wmos-installer --list-langs
+	run load_config bash -c 'installer/wmos-installer --load-config /tmp/wmos-cfg.json --dump-config /tmp/wmos-cfg2.json >/dev/null'
+else
+	echo "TEST: build_installer ... SKIP (libwings not built yet)"
+fi
+
+# QEMU binary presence (functional boot is --test-qemu)
+run qemu_x86_64_present bash -c 'command -v qemu-system-x86_64'
+run qemu_i386_present bash -c 'command -v qemu-system-i386 || command -v qemu-system-x86_64'
+
+echo
+echo "Passed: $pass  Failed: $fail"
+[[ "$fail" -eq 0 ]]

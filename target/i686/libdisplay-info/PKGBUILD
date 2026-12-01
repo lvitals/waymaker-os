@@ -1,0 +1,23 @@
+# Arch Linux 32 ships 0.1.1; wlroots 0.20 needs >= 0.2.0.
+pkgname=libdisplay-info
+pkgver=0.2.0
+pkgrel=1.1
+pkgdesc="EDID and DisplayID library (Waymaker OS, i686)"
+arch=('i686')
+url="https://gitlab.freedesktop.org/emersion/libdisplay-info"
+license=('MIT')
+depends=('glibc')
+makedepends=('meson' 'ninja' 'hwdata')
+source=("$url/-/releases/$pkgver/downloads/$pkgname-$pkgver.tar.xz")
+sha256sums=('5a2f002a16f42dd3540c8846f80a90b8f4bdcd067a94b9d2087bc2feae974176')
+options=('!debug')
+
+build() {
+  arch-meson "$pkgname-$pkgver" build -Dwerror=false
+  ninja -C build
+}
+
+package() {
+  DESTDIR="$pkgdir" ninja -C build install
+  install -Dm644 "$pkgname-$pkgver/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}

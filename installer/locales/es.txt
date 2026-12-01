@@ -1,0 +1,26 @@
+# Waymaker OS installer — Spanish
+app_title=Instalador de Waymaker OS
+back=Atrás
+next=Siguiente
+install=Instalar
+ok=OK
+language=Idioma
+ui_language=Idioma del instalador
+locale=Locale del sistema
+keymap=Distribución del teclado
+timezone=Zona horaria
+mirror_region=Región de mirrors
+disk=Disco
+disk_device=Disco de destino
+filesystem=Sistema de archivos
+encrypt_disk=Cifrar root con LUKS
+swap_zram=Activar swap zram (recomendado con poca RAM)
+bootloader=Cargador de arranque
+hostname=Nombre de host
+username=Usuario
+user_admin=Dar wheel (sudo) al usuario
+network_mode=Configuración de red
+enable_ntp=Activar NTP
+review=Revisar e instalar
+install_failed_title=Error de instalación
+install_done_title=Instalación terminada

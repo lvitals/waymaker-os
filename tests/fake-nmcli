@@ -1,0 +1,12 @@
+#!/bin/sh
+# NetworkManager's answers, for the tests: a cable unplugged, and Wi-Fi.
+case "$*" in
+*"general"*) echo "running:enabled" ;;
+*"device wifi list"*)
+	echo '*:Casa\: 5G:82:WPA2'; echo ':Cafe:40:'; echo ':Vizinho:64:WPA2 WPA3'
+	echo ':Casa\: 5G:30:WPA2'; echo ':Empresa:55:WPA2 802.1X'; echo '::70:WPA2' ;;
+*"connection show"*) echo 'Casa\: 5G:1111-2222:802-11-wireless'; echo 'Cabo:3333:802-3-ethernet' ;;
+*"device show"*) echo 'IP4.ADDRESS[1]:192.168.0.7/24'; echo 'IP4.GATEWAY:192.168.0.1'; echo 'IP4.DNS[1]:1.1.1.1' ;;
+*" device") echo 'wlan0:wifi:connected:Casa\: 5G'; echo 'enp1s0:ethernet:unavailable:'; echo 'lo:loopback:unmanaged:' ;;
+*) exit 0 ;;
+esac

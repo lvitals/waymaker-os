@@ -1,0 +1,44 @@
+# Maintainer: Waymaker OS <waymaker-os@local>
+# Built by waymaker-os.sh from https://github.com/lvitals/waymaker.git
+pkgname=waymaker-git
+pkgver=0
+pkgrel=1
+pkgdesc="Waymaker Wayland compositor and libwings toolkit"
+arch=('x86_64' 'i686')
+url="https://github.com/lvitals/waymaker"
+license=('GPL-3.0-or-later')
+options=('!debug')
+depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'mesa' 'seatd' 'libsodium' 'libxcb')
+makedepends=('git' 'make' 'gcc')
+provides=('waymaker' 'libwings')
+conflicts=('waymaker')
+source=()
+sha256sums=()
+
+pkgver() {
+  cd "$srcdir/waymaker"
+  git describe --tags --always 2>/dev/null | sed 's/^v//;s/-/./g' || date +%Y%m%d
+}
+
+prepare() {
+  # waymaker-os.sh copies the fetched tree into $srcdir/waymaker
+  :
+}
+
+build() {
+  cd "$srcdir/waymaker"
+  # The copied tree may hold objects built for another prefix, and the programs
+  # keep the paths of their data (WPrefs finds its icons by them).
+  make clean
+  make -j"$(nproc)" PREFIX=/usr
+}
+
+package() {
+  cd "$srcdir/waymaker"
+  make install PREFIX=/usr DESTDIR="$pkgdir"
+  # /usr/sbin is a symlink owned by filesystem
+  if [[ -d "$pkgdir/usr/sbin" ]]; then
+    mv "$pkgdir"/usr/sbin/* "$pkgdir/usr/bin/"
+    rmdir "$pkgdir/usr/sbin"
+  fi
+}

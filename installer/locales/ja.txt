@@ -1,0 +1,26 @@
+# Waymaker OS installer — Japanese (partial)
+app_title=Waymaker OS インストーラー
+back=戻る
+next=次へ
+install=インストール
+ok=OK
+language=言語
+ui_language=インストーラーの言語
+locale=システムロケール
+keymap=キーボード配列
+timezone=タイムゾーン
+mirror_region=ミラー地域
+disk=ディスク
+disk_device=対象ディスク
+filesystem=ファイルシステム
+encrypt_disk=LUKS で root を暗号化
+swap_zram=zram スワップを有効化
+bootloader=ブートローダー
+hostname=ホスト名
+username=ユーザー名
+user_admin=wheel (sudo) を付与
+network_mode=ネットワーク設定
+enable_ntp=NTP を有効化
+review=確認してインストール
+install_failed_title=インストール失敗
+install_done_title=インストール完了
