@@ -66,6 +66,7 @@ void disks_parse(char *text)
 			COPY(d->model, f[6]);
 			COPY(d->bus, f[7]);
 			COPY(d->print, f[8]);
+			d->ssd = strcmp(f[9], "0") == 0;
 		} else if (strcmp(f[0], "part") == 0 && now.count) {
 			Disk *d = &now.d[now.count - 1];
 			DiskPart *p;
@@ -620,7 +621,7 @@ int disks_root(void)
 	return -1;
 }
 
-static const DiskPart *with_use(const char *use)
+const DiskPart *disks_with_use(const char *use)
 {
 	int i, k;
 
@@ -675,7 +676,7 @@ int disks_pending(char *buf, size_t size)
 
 const char *disks_check(const WMOSConfig *cfg, int uefi)
 {
-	const DiskPart *root = with_use("/"), *efi = with_use("efi");
+	const DiskPart *root = disks_with_use("/"), *efi = disks_with_use("efi");
 	const Disk *d;
 	int i, bios = 0;
 
@@ -687,14 +688,14 @@ const char *disks_check(const WMOSConfig *cfg, int uefi)
 		return "pt_small_root";
 	if (strcmp(root->format, "ext4") && strcmp(root->format, "btrfs") && strcmp(root->format, "xfs") && strcmp(root->format, "f2fs"))
 		return "pt_root_format";
-	if (with_use("/home") && with_use("/home")->number && !*with_use("/home")->format &&
-	    strcmp(with_use("/home")->fs, "ext4") && strcmp(with_use("/home")->fs, "btrfs") &&
-	    strcmp(with_use("/home")->fs, "xfs") && strcmp(with_use("/home")->fs, "f2fs"))
+	if (disks_with_use("/home") && disks_with_use("/home")->number && !*disks_with_use("/home")->format &&
+	    strcmp(disks_with_use("/home")->fs, "ext4") && strcmp(disks_with_use("/home")->fs, "btrfs") &&
+	    strcmp(disks_with_use("/home")->fs, "xfs") && strcmp(disks_with_use("/home")->fs, "f2fs"))
 		return "pt_home_fs";
 	if (uefi) {
 		if (!efi)
 			return "pt_need_efi";
-		if (strcmp(wmos_get(cfg, "bootloader"), "systemd-boot") == 0 && (efi->number || with_use("/boot")))
+		if (strcmp(wmos_get(cfg, "bootloader"), "systemd-boot") == 0 && (efi->number || disks_with_use("/boot")))
 			return "pt_systemd_boot";
 	} else {
 		d = disks_get(disks_root());
@@ -703,7 +704,7 @@ const char *disks_check(const WMOSConfig *cfg, int uefi)
 		if (strcmp(d->table, "gpt") == 0 && !bios && wmos_is(cfg, "boot_disk", "same"))
 			return "pt_need_bios";
 	}
-	if (wmos_on(cfg, "encrypt") && !with_use("/boot") && !(uefi && efi && !efi->number))
+	if (wmos_on(cfg, "encrypt") && !disks_with_use("/boot") && !(uefi && efi && !efi->number))
 		return "pt_need_boot";
 	return NULL;
 }
