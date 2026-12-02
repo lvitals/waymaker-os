@@ -1,5 +1,19 @@
 #!/bin/sh
 # NetworkManager's answers, for the tests: a cable unplugged, and Wi-Fi.
+# FAKE_NMCLI_LAPTOP: Wi-Fi alone, connected once TEST_ONLINE_FILE exists.
+if [ -n "$FAKE_NMCLI_LAPTOP" ]; then
+	case "$*" in
+	*"general"*) echo "running:enabled" ;;
+	*"device wifi list"*) echo ':Casa:82:WPA2'; echo ':Cafe:40:' ;;
+	*"connection show"*) ;;
+	*"device show"*) echo 'IP4.ADDRESS[1]:192.168.0.7/24' ;;
+	*" device")
+		if [ -e "$TEST_ONLINE_FILE" ]; then echo 'wlan0:wifi:connected:Casa'; else echo 'wlan0:wifi:disconnected:'; fi
+		echo 'p2p-dev-wlan0:wifi-p2p:disconnected:'; echo 'lo:loopback:connected (externally):lo' ;;
+	*) exit 0 ;;
+	esac
+	exit 0
+fi
 case "$*" in
 *"general"*) echo "running:enabled" ;;
 *"device wifi list"*)

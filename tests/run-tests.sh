@@ -471,7 +471,7 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 	run dump_config installer/wmos-installer --dump-config /tmp/wmos-cfg.json --lang en
 	run build_test_ui make -C installer LIBWINGS_INC="$LIBWINGS_SRC/libwings/include" \
 		LIBWINGS_LIB="$LIBWINGS_SRC/libwings" test_ui
-	run ui_keyboard bash -c 'd="$(mktemp -d)"; trap "rm -rf $d" EXIT
+	ui_run='d="$(mktemp -d)"; trap "rm -rf $d" EXIT
 		printf "/dev/test0\t/dev/test0 20G\n" >"$d/disks"
 		printf "#!/bin/sh\necho @@PROGRESS 40 stage_packages\necho hello\necho @@PROGRESS 100 stage_done\nrm -f \"\$2\"\n" >"$d/i"
 		chmod +x "$d/i"; mkdir "$d/bin"
@@ -487,6 +487,9 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 		export WMOS_DISKS_SCAN="$PWD/tests/data/disks.tsv" TEST_ONLINE_FILE="$d/online" WMOS_MIRRORLIST_FILE="$d/mirrorlist"
 		export PATH="$d/bin:$PATH"; WMOS_FAKE_DISKS="$d/disks" WMOS_INSTALL_SCRIPT="$d/i" timeout 60 installer/test_ui >&2 || exit 1
 		sleep 1; [[ ! -e "$d/rebooted" ]]'
+	run ui_keyboard bash -c "$ui_run"
+	# a laptop: Wi-Fi alone, the page made for the cable first
+	run ui_wifi_only env FAKE_NMCLI_LAPTOP=1 bash -c "$ui_run"
 	run face_png bash -c 'f="$(mktemp)"; installer/wmos-installer --face astronaut "$f" && [[ "$(head -c 4 "$f" | tail -c 3)" == PNG ]] || exit 1
 		! installer/wmos-installer --face ../astronaut "$f" && ! installer/wmos-installer --face nothing "$f"; r=$?; rm -f "$f"; exit $r'
 	run list_langs installer/wmos-installer --list-langs

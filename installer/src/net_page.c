@@ -19,6 +19,7 @@ static struct {
 	WMTextField *name, *password;
 	WMLabel *name_label, *password_label;
 	int wifi;	/* what is shown: Wi-Fi, or the cable */
+	int built_wifi;	/* what the widgets of the page were made for */
 	int chosen;	/* the user chose it */
 	int hidden, show_password;
 	char ssid[128];	/* the network selected, kept while the list changes */
@@ -122,6 +123,8 @@ static void show_buttons(void)
 	const NetNetwork *n = selected_network();
 	int busy = net_busy(), can = s->running && d && !busy;
 
+	if (np.wifi != np.built_wifi)
+		return;
 	if (np.wifi) {
 		wmos_enable_button(np.connect, can && s->radio && (np.hidden || (n && !n->in_use && !is_enterprise(n))));
 		wmos_enable_button(np.forget, can && n && n->saved);
@@ -139,6 +142,9 @@ static void show_state(void *data)
 	int i, k = 0, sel = -1, top;
 
 	(void)data;
+	/* the page is made again for the other kind: its widgets are not those yet */
+	if (np.wifi != np.built_wifi)
+		return;
 	/* until the user chooses: the cable when it is connected, Wi-Fi when there is no other */
 	if (!np.chosen) {
 		const NetDevice *e = net_device("ethernet");
@@ -385,6 +391,7 @@ void wmos_net_build(WMOSApp *app, WMBox *box)
 	WMButton *cable, *wifi;
 
 	np.app = app;
+	np.built_wifi = np.wifi;
 	np.radio = NULL;
 	np.name = np.password = NULL;
 	np.forget = np.rescan = NULL;
