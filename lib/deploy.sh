@@ -77,6 +77,36 @@ waymaker_remote_commit() {
 	printf '%s\n' "${out:-$WMOS_WAYMAKER_REF}"
 }
 
+# The databases of the repositories $3... for arch $2 into $1/db/sync, from the mirrors of
+# $1/mirrorlist in their order: one that crawls (less than WMOS_STALL_KIB in WMOS_STALL_SECONDS,
+# as the downloads of the build) or fails goes last, for this repository and the next ones.
+deploy_fetch_dbs() {
+	local dir="$1" arch="$2" repo url got i servers=()
+	local secs="${WMOS_STALL_SECONDS:-30}" kib="${WMOS_STALL_KIB:-300}"
+	shift 2
+	need_cmd curl
+	mkdir -p "$dir/db/sync"
+	mapfile -t servers < <(sed -n 's/^[[:space:]]*Server[[:space:]]*=[[:space:]]*//p' "$dir/mirrorlist")
+	(( ${#servers[@]} )) || die "No mirror for $arch"
+	for repo in "$@"; do
+		got=0
+		for (( i = 0; i < ${#servers[@]}; i++ )); do
+			url="${servers[0]//\$repo/$repo}"
+			url="${url//\$arch/$arch}/$repo.db"
+			if curl -fsSL --connect-timeout 15 --speed-time "$secs" --speed-limit "$((kib * 1024 / secs))" \
+				-o "$dir/db/sync/$repo.db.part" "$url" 2>/dev/null; then
+				mv -f "$dir/db/sync/$repo.db.part" "$dir/db/sync/$repo.db"
+				got=1
+				break
+			fi
+			warn "$url is slow or failed: the next mirror"
+			servers=("${servers[@]:1}" "${servers[0]}")
+		done
+		(( got )) || die "No mirror gave the database $repo of $arch"
+	done
+	rm -f "$dir/db/sync/"*.part
+}
+
 # "name version" of every package the image of $1 installs, dependencies included, from the
 # repositories as they are now; those of the profile they do not have (built here) left out.
 image_package_versions() {
@@ -94,7 +124,7 @@ image_package_versions() {
 		printf '[options]\nArchitecture = %s\nSigLevel = Never\n' "$arch"
 		for r in $repos; do printf '[%s]\nInclude = %s/mirrorlist\n' "$r" "$dir"; done
 	} >"$dir/pacman.conf"
-	deploy_pacman "$dir" -Sy >/dev/null 2>&1 || die "The package databases of $arch could not be fetched"
+	deploy_fetch_dbs "$dir" "$arch" $repos
 	# the packages and groups of the profile the repositories have
 	mapfile -t pkgs < <(grep -Fxf <({ deploy_pacman "$dir" -Slq; deploy_pacman "$dir" -Sgq; } 2>/dev/null) \
 		<(grep -vE '^[[:space:]]*(#|$)' "$WMOS_ROOT/profile/packages.$arch" | tr -d '[:blank:]'))
@@ -138,6 +168,10 @@ deploy_needed() {
 	local main last manifest="$WMOS_WORK_DIR/deploy-manifest" old="$WMOS_WORK_DIR/deploy-manifest.last" n
 	main="$(deploy_check_tree)" || return 1
 	mkdir -p "$WMOS_WORK_DIR"
+	# the mirrors ranked again, as they are now: the databases here and the packages of the
+	# build come from them
+	WMOS_REFRESH_MIRRORS=1 rank_mirrors >&2
+	WMOS_REFRESH_MIRRORS=1 rank_mirrors_i686 >&2
 	log "Resolving what the images are made of" >&2
 	deploy_manifest "$main" >"$manifest"
 	last="$(last_tag_commit)"

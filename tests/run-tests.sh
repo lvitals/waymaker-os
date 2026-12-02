@@ -363,12 +363,16 @@ deploy_flow() {
 		echo "linux 1" >"$d/pkgs-x86_64"; echo "linux 1" >"$d/pkgs-i686"
 		waymaker_remote_commit() { cat "$d/wm"; }
 		image_package_versions() { cat "$d/pkgs-$1"; }
+		# the mirrors ranked again by every deploy, the cache aside
+		rank_mirrors() { echo "x86_64 ${WMOS_REFRESH_MIRRORS:-0}" >>"$d/ranked"; }
+		rank_mirrors_i686() { echo "i686 ${WMOS_REFRESH_MIRRORS:-0}" >>"$d/ranked"; }
 		build_iso_for_arch() { git -C "$d/wmsrc" checkout -q "$WMOS_WAYMAKER_PIN"; echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
 		mkdir -p "$d/w/tests"; printf '#!/bin/sh\n' >"$d/w/tests/run-tests.sh"; chmod +x "$d/w/tests/run-tests.sh"
 		echo tests >.gitignore; echo work >>.gitignore; g add .gitignore; g commit -qm ignore; g push -q origin main
 		g tag keep HEAD~1; g push -q origin keep
 		# no tag yet: deployed
 		deploy >/dev/null; [[ "$(sort "$d/built" | tr '\n' ' ')" == "i686 x86_64 " ]] || exit 1
+		[[ "$(sort "$d/ranked" | tr '\n' ' ')" == "i686 1 x86_64 1 " ]] || exit 20
 		t="$(date +%Y.%m.%d)"
 		[[ "$(git rev-list -n1 "$t")" == "$(git rev-parse HEAD)" ]] || exit 2
 		[[ -s "$d/out/waymaker-os-$t-SHA256SUMS" && "$(wc -l <"$d/out/waymaker-os-$t-SHA256SUMS")" == 4 ]] || exit 3
@@ -461,16 +465,19 @@ build_failure_stops() {
 }
 run build_failure_stops build_failure_stops
 
-# A curl for the ranking of Arch Linux 32: the official list, with $FAKE_LIST_all as body, and mirrors whose speed is in their name (fast., slow., dead.).
+# A curl for the ranking of Arch Linux 32: the official list, with $FAKE_LIST_all as body, and mirrors whose speed is in their name (fast., slow., dead.;
+# page.: fast, but a page of its own instead of the database).
 fake_curl32() {
 	mkdir -p "$1"
 	cat >"$1/curl" <<'SH'
 #!/bin/bash
-for a; do url=$a; done
+out=/dev/null
+for a; do [[ "${prev:-}" == -o ]] && out=$a; prev=$a; url=$a; done
 case "$url" in
 	*mirrorlist*) c=${url#*country=}; c=${c%%&*}; v=FAKE_LIST_$c; [[ -n "${!v:-}" ]] || exit 22; printf '%b' "${!v}" ;;
-	*fast.*) echo "900000 200" ;;
-	*slow.*) echo "1000 200" ;;
+	*fast.*) printf '\x1f\x8b\x08\x00' >"$out"; echo "900000 200" ;;
+	*slow.*) printf '\x1f\x8b\x08\x00' >"$out"; echo "1000 200" ;;
+	*page.*) echo '<html>' >"$out"; echo "9000000 200" ;;
 	*) echo "0 000" ;;
 esac
 SH
@@ -497,7 +504,7 @@ mirrors32_rank() {
 	d="$(mktemp -d)"; fake_curl32 "$d"
 	(
 		export PATH="$d:$PATH"
-		export FAKE_LIST_all='## Russia\n#Server = https://slow.yandex.ru/archlinux32/$arch/$repo\n#Server = https://dead.x.org/$arch/$repo\n## Brazil\n#Server = https://fast.ufscar.br/archlinux32/$arch/$repo\n#Server = http://fast.plain.org/$arch/$repo\n'
+		export FAKE_LIST_all='## Russia\n#Server = https://slow.yandex.ru/archlinux32/$arch/$repo\n#Server = https://dead.x.org/$arch/$repo\n#Server = https://page.y.org/$arch/$repo\n## Brazil\n#Server = https://fast.ufscar.br/archlinux32/$arch/$repo\n#Server = http://fast.plain.org/$arch/$repo\n'
 		[[ "$(bash $s | tr '\n' ' ')" == "https://fast.ufscar.br/archlinux32 https://slow.yandex.ru/archlinux32 " ]] || exit 1
 		export FAKE_LIST_all='## nothing\n'; ! bash $s 2>/dev/null || exit 2
 		unset FAKE_LIST_all; ! bash $s 2>/dev/null || exit 3

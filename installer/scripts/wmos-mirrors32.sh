@@ -15,10 +15,24 @@ list="$(curl -fsSL -m 30 "$LIST_URL")" || { say "Cannot read the Arch Linux 32 m
 mirrors="$(sed -n 's|^#*Server = \(https://[^ ]*\)/\$arch/\$repo$|\1|p' <<<"$list" | awk '!seen[$0]++')"
 [[ -n "$mirrors" ]] || { say "The Arch Linux 32 mirror list has no HTTPS mirror"; exit 1; }
 
-# One after the other, so that they do not share the line.
+# A database for real: compressed (gzip, zstd, xz, bzip2), not a page of the mirror saying it
+# has none, whose few bytes come fast.
+is_database() {
+	case "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" in
+		1f8b*|28b52ffd|fd377a58|425a68*) return 0 ;;
+	esac
+	return 1
+}
+
+probe="$(mktemp)"
+trap 'rm -f "$probe"' EXIT
+# One after the other, so that they do not share the line. What came in the time given counts:
+# the whole database, or part of it when the mirror is slower than that.
 ranked="$(while read -r m; do
-	printf '%s %s\n' "$(curl -sL -o /dev/null -m "$PROBE_SECONDS" -w '%{speed_download} %{http_code}' \
-		"$m/i686/extra/extra.db" || true)" "$m"
+	out="$(curl -sL -o "$probe" -m "$PROBE_SECONDS" -w '%{speed_download} %{http_code}' \
+		"$m/i686/extra/extra.db" || true)"
+	is_database "$probe" && printf '%s %s\n' "$out" "$m"
+	: >"$probe"
 done <<<"$mirrors" | awk '$2 == 200' | sort -rn | awk '{print $3}')"
 [[ -n "$ranked" ]] || { say "No Arch Linux 32 mirror answered"; exit 1; }
 printf '%s\n' "$ranked"
