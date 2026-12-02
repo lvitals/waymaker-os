@@ -11,6 +11,7 @@ keymap=Раскладка клавиатуры
 timezone=Часовой пояс
 mirror_region=Регион зеркал
 disk=Диск
+storage=Хранилище
 disk_device=Целевой диск
 filesystem=Файловая система
 encrypt_disk=Шифровать root с LUKS

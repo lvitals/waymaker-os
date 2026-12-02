@@ -116,6 +116,8 @@ void wmos_disk_close(WMOSApp *app);
 const char *wmos_disk_check(WMOSApp *app);
 void wmos_disk_summary(WMOSApp *app, char *buf, size_t size);
 int wmos_disk_field(WMTextField *t);
+/* its switches and fields, by the key they set: "trim", "encrypt", "luks_password"... */
+WMWidget *wmos_disk_widget(const char *key);
 /* users_page.c */
 void wmos_users_build(WMOSApp *app, WMBox *box);
 void wmos_users_close(WMOSApp *app);

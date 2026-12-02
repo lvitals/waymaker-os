@@ -113,7 +113,8 @@ scan() {
 		bounds "$dev"
 		model="$(clean "$(lsblk -dno MODEL "$dev")")"
 		bus="$(clean "$(lsblk -dno TRAN "$dev")")"
-		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$dev" "$size" "$table" "$FIRST" "$END" "$model" "$bus" "$(fingerprint "$dev")"
+		printf 'disk\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$dev" "$size" "$table" "$FIRST" "$END" "$model" "$bus" \
+			"$(fingerprint "$dev")" "$(lsblk -dno ROTA "$dev" | tr -d ' ')"
 		[[ "$table" != none ]] || continue
 		while IFS=$'\t' read -r num start psize ptype; do
 			line="$(part_path "$dev" "$num")"

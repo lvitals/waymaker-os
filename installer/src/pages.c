@@ -13,8 +13,6 @@
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* --- what is shown when --- */
-static int btrfs(WMOSApp *a) { return wmos_is(&a->cfg, "filesystem", "btrfs"); }
-static int encrypted(WMOSApp *a) { return wmos_on(&a->cfg, "encrypt"); }
 static int zram(WMOSApp *a) { return wmos_on(&a->cfg, "swap_zram"); }
 static int root_password(WMOSApp *a) { return wmos_is(&a->cfg, "root_mode", "password"); }
 static int has_city(WMOSApp *a) { return strcmp(a->zone_region, "UTC") != 0; }
@@ -164,17 +162,6 @@ static const WMOSField locale_fields[] = {
 	  "default8x16:font_default|ter-116n:Terminus 16|ter-120n:Terminus 20|ter-124n:Terminus 24|ter-132n:Terminus 32",
 	  NULL, NULL },
 };
-static const WMOSField storage_fields[] = {
-	{ FieldChoice, "filesystem", "filesystem", "ext4:ext4|btrfs:btrfs|xfs:xfs|f2fs:f2fs", NULL, NULL },
-	{ FieldSwitch, "btrfs_compress", "btrfs_compress", NULL, NULL, btrfs },
-	{ FieldChoice, "boot_size", "boot_size", "512:512 MiB|1024:1 GiB|2048:2 GiB", NULL, NULL },
-	{ FieldChoice, "home_layout", "home_layout",
-	  "none:home_none|50:home_50|70:home_70|other:home_other", NULL, NULL },
-	{ FieldSwitch, "trim", "trim", ON_OFF, NULL },
-	{ FieldSwitch, "encrypt", "encrypt_disk", ON_OFF, NULL },
-	{ FieldSecret, "luks_password", "luks_password", NULL, NULL, encrypted },
-	{ FieldSecret, "luks_confirm", "confirm", NULL, NULL, encrypted },
-};
 static const WMOSField memory_fields[] = {
 	{ FieldSwitch, "swap_zram", "swap_zram", ON_OFF, NULL },
 	{ FieldChoice, "zram_algorithm", "zram_algorithm",
@@ -218,15 +205,6 @@ static const WMOSField computer_fields[] = {
 	{ FieldSecret, "root_confirm", "confirm", NULL, NULL, root_password },
 };
 
-static const char *check_storage(WMOSApp *a)
-{
-	if (!encrypted(a))
-		return NULL;
-	if (strlen(wmos_get(&a->cfg, "luks_password")) < 4)
-		return tr("short_password");
-	return strcmp(wmos_get(&a->cfg, "luks_password"), a->luks_confirm) ? tr("password_mismatch") : NULL;
-}
-
 static const char *check_computer(WMOSApp *a)
 {
 	if (!hostname_valid(wmos_get(&a->cfg, "hostname")))
@@ -247,9 +225,8 @@ const WMOSPage wmos_pages[] = {
 	PAGE(language, NULL), PAGE(region, NULL), PAGE(locale, NULL),
 	{ "keyboard", NULL, 0, NULL, wmos_keyboard_build, wmos_keyboard_close, wmos_keyboard_summary },
 	{ "connection", NULL, 0, wmos_net_check, wmos_net_build, wmos_net_close, wmos_net_summary },
-	PAGE(storage, check_storage),
-	{ "disk", NULL, 0, wmos_disk_check, wmos_disk_build, wmos_disk_close, wmos_disk_summary },
-	 PAGE(memory, NULL), PAGE(boot, NULL),
+	{ "storage", NULL, 0, wmos_disk_check, wmos_disk_build, wmos_disk_close, wmos_disk_summary },
+	PAGE(memory, NULL), PAGE(boot, NULL),
 	PAGE(hardware, NULL), PAGE(network, NULL),
 	{ "software", NULL, 0, NULL, wmos_software_build, wmos_software_close, wmos_software_summary },
 	{ "users", NULL, 0, wmos_users_check, wmos_users_build, wmos_users_close, wmos_users_summary },

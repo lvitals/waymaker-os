@@ -11,6 +11,7 @@ keymap=Layout tastiera
 timezone=Fuso orario
 mirror_region=Regione mirror
 disk=Disco
+storage=Archiviazione
 disk_device=Disco di destinazione
 filesystem=Filesystem
 encrypt_disk=Cifra root con LUKS

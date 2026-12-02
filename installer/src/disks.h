@@ -27,6 +27,7 @@ typedef struct {
 	char path[64], table[8], model[64], bus[16], print[24];
 	long long size, first, end;
 	int new_table;
+	int ssd;	/* it does not spin: TRIM is for it */
 	int removed[DISK_PARTS], removed_count;	/* numbers to delete */
 	DiskPart parts[DISK_PARTS];
 	int count;
@@ -72,6 +73,8 @@ const char *disks_check(const WMOSConfig *cfg, int uefi);
 void disks_plan(char *buf, size_t size);
 /* the disk of "/", -1 none */
 int disks_root(void);
+/* the partition for that use ("/", "/home"...), NULL none */
+const DiskPart *disks_with_use(const char *use);
 void disk_size_text(long long bytes, char *buf, size_t size);
 
 #endif

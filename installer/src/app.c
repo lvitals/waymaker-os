@@ -164,7 +164,7 @@ static void on_back(WMWidget *w, void *data)
 		app->installing = app->finished = app->failed = 0;
 		/* the disks are read again, and what to do with them is asked again */
 		disks_forget();
-		for (app->page = 0; strcmp(wmos_pages[app->page].id, "disk"); app->page++)
+		for (app->page = 0; strcmp(wmos_pages[app->page].id, "storage"); app->page++)
 			;
 	} else if (app->page > 0) {
 		wmos_collect_page(app);
@@ -266,15 +266,15 @@ static void field_ended(void *observer, WMNotification *n)
 		app->return_taken = 1;
 		return;
 	}
-	for (i = 0; i < app->row_count; i++) {
-		if (app->rows[i].widget != WMGetNotificationObject(n))
-			continue;
-		if (how == WMReturnTextMovement)
-			on_next(NULL, app);
-		else if (how == WMEscapeTextMovement)
-			on_quit(NULL, app);
+	for (i = 0; i < app->row_count && app->rows[i].widget != WMGetNotificationObject(n); i++)
+		;
+	/* a row, or a field of a page of its own that keeps no Return for itself */
+	if (i == app->row_count && !app->built)
 		return;
-	}
+	if (how == WMReturnTextMovement)
+		on_next(NULL, app);
+	else if (how == WMEscapeTextMovement)
+		on_quit(NULL, app);
 }
 
 /* --- pages --- */
@@ -298,11 +298,12 @@ void wmos_rebuild_later(WMOSApp *app)
 static void show_page(WMOSApp *app)
 {
 	static int last_page = -1;
-	int last = app->page == wmos_page_count - 1, i, focus = 0;
+	int last = app->page == wmos_page_count - 1, i, focus = -1;
 	WMView *focused = WMGetFocusedView(app->win);
 	char hint[64];
 
-	/* the same row keeps the keys when the page is made again */
+	/* a page opens with the keys on Next: Return takes what is shown, Tab goes to the fields.
+	 * The same row keeps them when the page is made again. */
 	if (last_page == app->page)
 		for (i = 0; i < app->row_count; i++)
 			if (app->rows[i].widget && WMWidgetView(app->rows[i].widget) == focused)
@@ -351,7 +352,7 @@ static void show_page(WMOSApp *app)
 	WMMapWidget(app->page_box);
 	WMRelayoutWindow(app->win);
 	WMRedisplayWidget(app->sidebar);
-	if (focus < app->row_count && app->rows[focus].widget)
+	if (focus >= 0 && focus < app->row_count && app->rows[focus].widget)
 		WMSetFocusToWidget(app->rows[focus].widget);
 	else if (WMGetButtonEnabled(app->next))
 		WMSetFocusToWidget(app->next);

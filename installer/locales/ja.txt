@@ -11,6 +11,7 @@ keymap=キーボード配列
 timezone=タイムゾーン
 mirror_region=ミラー地域
 disk=ディスク
+storage=ストレージ
 disk_device=対象ディスク
 filesystem=ファイルシステム
 encrypt_disk=LUKS で root を暗号化

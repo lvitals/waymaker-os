@@ -1,5 +1,6 @@
-/* The page of the disks, as GParted's window: the tools and the device above, a bar of the
- * partitions, their table, the one chosen, and what is pending.
+/* The page of the storage, as GParted's window: the tools and the device above, a bar of the
+ * partitions, their table, the one chosen, and what is pending; below, what the disks of the
+ * system are given: TRIM, compression, encryption.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
 #include "disks.h"
@@ -34,6 +35,9 @@ static struct {
 	WMSlider *slider;
 	WMTextField *size;
 	WMLabel *name, *range, *pending;
+	WMButton *trim, *compress, *encrypt, *show_secrets;
+	WMTextField *luks, *luks_again;
+	WMLabel *luks_label, *luks_again_label;
 	int format_values[COUNT(formats) + 1], format_count;
 	long long low, high;
 	int filling;
@@ -43,6 +47,7 @@ static struct {
 } pg;
 
 static void show(void);
+static void show_options(void);
 
 /* --- colors, GParted's --- */
 static WMColor *rgb(unsigned v)
@@ -391,6 +396,7 @@ static void show(void)
 		snprintf(line, sizeof line, "%s %s%s%s", size, tr("pt_pending"), pending ? ":  " : "", words);
 		WMSetLabelText(pg.pending, line);
 	}
+	show_options();
 }
 
 static void done(const char *why)
@@ -548,6 +554,8 @@ int wmos_disk_field(WMTextField *t)
 	char *text;
 	long long v;
 
+	if (t && (t == pg.luks || t == pg.luks_again))
+		return 0;	/* as the fields of the other pages: it goes on */
 	if (!t || t != pg.size)
 		return 0;
 	text = WMGetTextFieldText(t);
@@ -559,6 +567,88 @@ int wmos_disk_field(WMTextField *t)
 	else
 		done(NULL);
 	return 1;
+}
+
+/* --- what the disks of the system are given --- */
+
+/* the system goes on an SSD (or, none chosen yet, the disk shown is one) */
+static int on_ssd(void)
+{
+	const Disk *d = disks_get(disks_root() >= 0 ? disks_root() : pg.disk);
+
+	return d && d->ssd;
+}
+
+static int is_btrfs(const char *use)
+{
+	const DiskPart *p = disks_with_use(use);
+
+	return p && strcmp(*p->format ? p->format : p->fs, "btrfs") == 0;
+}
+
+static int on_btrfs(void) { return is_btrfs("/") || is_btrfs("/home"); }
+
+/* a switch that does not apply is off and cannot be changed */
+static void show_switch(WMButton *b, int applies, const char *key)
+{
+	WMSetButtonEnabled(b, applies);
+	WMSetViewAcceptsFocus(WMWidgetView(b), applies);
+	WMSetButtonSelected(b, applies && wmos_on(&pg.app->cfg, key));
+}
+
+static void show_options(void)
+{
+	int encrypt = wmos_on(&pg.app->cfg, "encrypt");
+
+	if (!pg.trim)
+		return;
+	show_switch(pg.trim, on_ssd(), "trim");
+	show_switch(pg.compress, on_btrfs(), "btrfs_compress");
+	WMSetButtonSelected(pg.encrypt, encrypt);
+	WMSetTextFieldEditable(pg.luks, encrypt);
+	WMSetTextFieldEditable(pg.luks_again, encrypt);
+	WMSetViewAcceptsFocus(WMWidgetView(pg.luks), encrypt);
+	WMSetViewAcceptsFocus(WMWidgetView(pg.luks_again), encrypt);
+	WMSetLabelTextColor(pg.luks_label, encrypt ? WMTextColor(pg.app->scr) : WMSecondaryTextColor(pg.app->scr));
+	WMSetLabelTextColor(pg.luks_again_label, encrypt ? WMTextColor(pg.app->scr) : WMSecondaryTextColor(pg.app->scr));
+	wmos_enable_button(pg.show_secrets, encrypt);
+	WMSetButtonSelected(pg.show_secrets, pg.app->show_secrets);
+}
+
+static void switched(WMWidget *w, void *data)
+{
+	wmos_set(&pg.app->cfg, data, WMGetButtonSelected((WMButton *)w) ? "true" : "false");
+	show();
+}
+
+static void secrets_shown(WMWidget *w, void *data)
+{
+	(void)data;
+	pg.app->show_secrets = WMGetButtonSelected((WMButton *)w) != 0;
+	WMSetTextFieldSecure(pg.luks, !pg.app->show_secrets);
+	WMSetTextFieldSecure(pg.luks_again, !pg.app->show_secrets);
+}
+
+/* the passwords typed, kept */
+static void collect(WMOSApp *app)
+{
+	char *t;
+
+	if (!pg.luks)
+		return;
+	t = WMGetTextFieldText(pg.luks);
+	wmos_set(&app->cfg, "luks_password", t ? t : "");
+	wfree(t);
+	t = WMGetTextFieldText(pg.luks_again);
+	snprintf(app->luks_confirm, sizeof app->luks_confirm, "%s", t ? t : "");
+	wfree(t);
+}
+
+WMWidget *wmos_disk_widget(const char *key)
+{
+	return strcmp(key, "trim") == 0 ? (WMWidget *)pg.trim : strcmp(key, "btrfs_compress") == 0 ? (WMWidget *)pg.compress :
+		strcmp(key, "encrypt") == 0 ? (WMWidget *)pg.encrypt : strcmp(key, "luks_password") == 0 ? (WMWidget *)pg.luks :
+		strcmp(key, "luks_confirm") == 0 ? (WMWidget *)pg.luks_again : NULL;
 }
 
 /* --- the page --- */
@@ -583,12 +673,34 @@ static WMLabel *label(WMBox *box, WMFont *font, int wraps)
 	return l;
 }
 
-static void caption(WMBox *line, const char *text)
+static WMLabel *caption(WMBox *line, const char *text)
 {
 	WMLabel *l = WMCreateLabel(line);
 
 	WMSetLabelText(l, tr(text));
 	WMAddBoxWidget(line, l, False, False);
+	return l;
+}
+
+static WMButton *toggle(WMBox *line, const char *text, WMAction *action, void *data)
+{
+	WMButton *b = WMCreateButton(line, WBTSwitch);
+
+	WMSetButtonText(b, tr(text));
+	WMSetButtonAction(b, action, data);
+	WMSetViewAcceptsFocus(WMWidgetView(b), True);
+	WMAddBoxWidget(line, b, False, False);
+	return b;
+}
+
+static WMTextField *secret(WMBox *line, const char *value)
+{
+	WMTextField *t = WMCreateTextField(line);
+
+	WMSetTextFieldText(t, value);
+	WMSetTextFieldSecure(t, !pg.app->show_secrets);
+	WMAddBoxWidget(line, t, True, True);
+	return t;
 }
 
 void wmos_disk_build(WMOSApp *app, WMBox *box)
@@ -663,6 +775,18 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 	WMSetWidgetPreferredSize(pg.slider, 120, 16);
 	WMAddBoxWidget(line, pg.slider, True, True);
 	WMAddBoxWidget(box, line, False, True);
+	line = WMCreateRowBox(box);
+	pg.trim = toggle(line, "trim", switched, "trim");
+	pg.compress = toggle(line, "btrfs_compress", switched, "btrfs_compress");
+	pg.encrypt = toggle(line, "encrypt_disk", switched, "encrypt");
+	WMAddBoxWidget(box, line, False, True);
+	line = WMCreateRowBox(box);
+	pg.luks_label = caption(line, "luks_password");
+	pg.luks = secret(line, wmos_get(&app->cfg, "luks_password"));
+	pg.luks_again_label = caption(line, "confirm");
+	pg.luks_again = secret(line, app->luks_confirm);
+	pg.show_secrets = toggle(line, "show_passwords", secrets_shown, NULL);
+	WMAddBoxWidget(box, line, False, True);
 	pg.range = label(box, NULL, 1);
 	WMSetLabelTextColor(pg.range, WMSecondaryTextColor(app->scr));
 	pg.pending = label(box, NULL, 1);
@@ -678,34 +802,57 @@ static void keep_plan(WMOSApp *app)
 	char plan[WMOS_VALUE];
 	const Disk *d = disks_get(disks_root());
 
+	const DiskPart *root = disks_with_use("/");
+
 	disks_plan(plan, sizeof plan);
 	wmos_set(&app->cfg, "partition_plan", d ? plan : "");
 	wmos_set(&app->cfg, "disk_device", d ? d->path : "");
+	/* what does not apply is not done: TRIM on a disk that spins */
+	if (root && *root->format)
+		wmos_set(&app->cfg, "filesystem", root->format);
+	if (d && !d->ssd)
+		wmos_set(&app->cfg, "trim", "false");
 }
 
 void wmos_disk_close(WMOSApp *app)
 {
+	collect(app);
 	keep_plan(app);
 	disks_stop();
 	pg.size = NULL;
+	pg.luks = pg.luks_again = NULL;
+	pg.trim = NULL;
 }
 
 const char *wmos_disk_check(WMOSApp *app)
 {
 	const char *why = disks_check(&app->cfg, wmos_has_uefi());
 
+	collect(app);
 	keep_plan(app);
 	if (!why && !*wmos_get(&app->cfg, "partition_plan"))
 		why = "pt_full";
+	if (!why && wmos_on(&app->cfg, "encrypt")) {
+		if (strlen(wmos_get(&app->cfg, "luks_password")) < 4)
+			why = "short_password";
+		else if (strcmp(wmos_get(&app->cfg, "luks_password"), app->luks_confirm))
+			why = "password_mismatch";
+	}
 	return why ? tr(why) : NULL;
 }
 
 void wmos_disk_summary(WMOSApp *app, char *buf, size_t size)
 {
 	char list[640], words[700];
+	size_t n;
 
-	(void)app;
 	disks_pending(list, sizeof list);
 	describe(list, words, sizeof words);
-	snprintf(buf, size, "%s:  %s", tr("disk"), words);
+	n = (size_t)snprintf(buf, size, "%s:  %s", tr("storage"), words);
+	if (n < size && wmos_on(&app->cfg, "trim"))
+		n += (size_t)snprintf(buf + n, size - n, ";  %s", tr("trim"));
+	if (n < size && wmos_on(&app->cfg, "btrfs_compress") && on_btrfs())
+		n += (size_t)snprintf(buf + n, size - n, ";  %s", tr("btrfs_compress"));
+	if (n < size && wmos_on(&app->cfg, "encrypt"))
+		snprintf(buf + n, size - n, ";  %s", tr("encrypt_disk"));
 }

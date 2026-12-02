@@ -11,6 +11,7 @@ keymap=Tastaturlayout
 timezone=Zeitzone
 mirror_region=Spiegelregion
 disk=Festplatte
+storage=Speicher
 disk_device=Zieldatenträger
 filesystem=Dateisystem
 encrypt_disk=Root mit LUKS verschlüsseln

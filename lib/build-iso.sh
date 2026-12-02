@@ -87,7 +87,6 @@ file_permissions=(
   ["/root/.automated_script.sh"]="0:0:755"
   ["/root/.gnupg"]="0:0:700"
   ["/usr/local/bin/choose-mirror"]="0:0:755"
-  ["/usr/local/bin/Installation_guide"]="0:0:755"
   ["/usr/local/bin/livecd-sound"]="0:0:755"
   ["/usr/bin/wmos-installer"]="0:0:755"
   ["/usr/bin/wmos-install"]="0:0:755"
@@ -106,6 +105,8 @@ EOF
 
 	# Overlay airootfs
 	cp -a "$WMOS_ROOT/profile/airootfs"/. "$profile/airootfs"/
+	# Arch Linux's guide to installing by hand: the system shows Waymaker OS's own words (etc/motd, etc/issue)
+	rm -f "$profile/airootfs/usr/local/bin/Installation_guide"
 
 	# Installer binary + backend scripts into the live root
 	local bin="$WMOS_ROOT/installer/wmos-installer"

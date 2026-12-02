@@ -72,6 +72,26 @@ static int focused(WMWidget *w)
 	return w && WMGetFocusedView(app.win) == WMWidgetView(w);
 }
 
+/* Tab, as a person, until w has the keys */
+static int tab_to(WMWidget *w)
+{
+	int i;
+
+	for (i = 0; i < 40 && !focused(w); i++)
+		key(WK_Tab, "\t");
+	return focused(w);
+}
+
+static void type(const char *text)
+{
+	char c[2] = "";
+
+	for (; *text; text++) {
+		c[0] = *text;
+		key((unsigned char)*text, c);
+	}
+}
+
 static const char *here(void)
 {
 	return wmos_pages[app.page].id;
@@ -136,7 +156,8 @@ int main(int argc, char **argv)
 	settle(10);
 
 	check(strcmp(here(), "language") == 0, "starts on the language");
-	check(focused(widget("ui_language")), "the first list has the keys");
+	check(focused(app.next), "a page opens with the keys on Next");
+	check(tab_to(widget("ui_language")), "Tab reaches the list");
 	key(WK_Down, "");
 	check(wmos_is(&app.cfg, "ui_language", "pt_BR"), "Down chooses the next language");
 	check(wmos_is(&app.cfg, "timezone", "America/Sao_Paulo"), "the language brings its time zone");
@@ -145,8 +166,8 @@ int main(int argc, char **argv)
 	key(WK_Return, "\r");
 	check(strcmp(here(), "region") == 0, "Return on a list goes on");
 	check(widget("timezone") != NULL, "the cities of the region are shown");
-	key(WK_Tab, "\t");
-	check(focused(widget("timezone")), "Tab goes to the next field");
+	check(focused(app.next), "the next page opens on Next too");
+	check(tab_to(widget("timezone")), "Tab goes to the fields");
 
 	/* Escape asks (the modal loop ends by itself without more input): nothing is left */
 	key(WK_Escape, "");
@@ -171,23 +192,38 @@ int main(int argc, char **argv)
 	check(net_state()->online == 1, "the connection is noticed by itself");
 
 	go_on();
-	check(strcmp(here(), "storage") == 0 && !widget("luks_password"), "no password field without encryption");
-	for (i = 0; i < 20 && !focused(widget("encrypt")); i++)
-		key(WK_Tab, "\t");
-	key(WK_space, " ");
-	check(wmos_on(&app.cfg, "encrypt") && widget("luks_password"), "Space switches encryption on");
-	go_on();
-	check(strcmp(here(), "storage") == 0, "an empty disk password does not go on");
-	for (i = 0; i < 20 && !focused(widget("encrypt")); i++)
-		key(WK_Tab, "\t");
-	key(WK_space, " ");
-	go_on();
-	check(strcmp(here(), "disk") == 0, "reaches the disks");
+	check(strcmp(here(), "storage") == 0 && focused(app.next), "reaches the storage, on Next");
 	for (i = 0; i < 300 && disks_state() == DisksLoading; i++)
 		settle(1);
 	check(disks_state() == DisksReady && disks_count() == 4, "the disks are read");
 	go_on();
-	check(strcmp(here(), "disk") == 0 && disks_pending(NULL, 0) == 0, "without a place for the system it does not go on");
+	check(strcmp(here(), "storage") == 0 && disks_pending(NULL, 0) == 0, "without a place for the system it does not go on");
+	check(!tab_to(wmos_disk_widget("luks_password")), "no password to type without encryption");
+	check(tab_to(wmos_disk_widget("encrypt")), "Tab reaches encryption");
+	key(WK_space, " ");
+	check(wmos_on(&app.cfg, "encrypt"), "Space switches encryption on");
+	check(disk_auto(0, &app.cfg, wmos_has_uefi(), 1) == NULL, "beside Windows, encrypted");
+	go_on();
+	check(strcmp(here(), "storage") == 0, "an empty disk password does not go on");
+	check(tab_to(wmos_disk_widget("luks_password")), "the password can be typed");
+	type("abcd");
+	check(tab_to(wmos_disk_widget("luks_confirm")), "and again");
+	type("abce");
+	go_on();
+	check(strcmp(here(), "storage") == 0, "passwords that differ do not go on");
+	tab_to(wmos_disk_widget("luks_confirm"));
+	key(WK_BackSpace, "");
+	type("d");
+	key(WK_Return, "\r");
+	check(strcmp(here(), "memory") == 0 && wmos_is(&app.cfg, "luks_password", "abcd"), "Return in the password goes on");
+	/* back, without encryption */
+	app.page--;
+	wmos_rebuild_later(&app);
+	settle(6);
+	check(strcmp(here(), "storage") == 0 && tab_to(wmos_disk_widget("encrypt")), "back in the storage");
+	key(WK_space, " ");
+	check(!wmos_on(&app.cfg, "encrypt"), "encryption switched off");
+	disks_reset();
 	check(disk_auto(0, &app.cfg, wmos_has_uefi(), 1) == NULL, "beside Windows");
 	go_on();
 	check(strcmp(here(), "memory") == 0, "goes on without encryption");

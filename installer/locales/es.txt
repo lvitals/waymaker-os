@@ -11,6 +11,7 @@ keymap=Distribución del teclado
 timezone=Zona horaria
 mirror_region=Región de mirrors
 disk=Disco
+storage=Almacenamiento
 disk_device=Disco de destino
 filesystem=Sistema de archivos
 encrypt_disk=Cifrar root con LUKS
