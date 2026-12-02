@@ -355,10 +355,15 @@ deploy_flow() {
 		source "$OLDPWD/lib/deploy.sh"; WMOS_ROOT="$d/w"
 		build_iso_for_arch() { echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
 		build_img_for_arch() { echo img >"$WMOS_OUT_DIR/$(img_name_for "$1")"; }
-		# Waymaker and the packages of the images as the "remote" has them now
-		echo w1 >"$d/wm"; echo "linux 1" >"$d/pkgs-x86_64"; echo "linux 1" >"$d/pkgs-i686"
+		# Waymaker and the packages of the images as the "remote" has them now; the build
+		# checks Waymaker out at the commit it is given
+		export WMOS_WAYMAKER_SRC="$d/wmsrc"; g init -q "$d/wmsrc"
+		g -C "$d/wmsrc" commit -q --allow-empty -m w1; git -C "$d/wmsrc" rev-parse HEAD >"$d/wm"
+		g -C "$d/wmsrc" commit -q --allow-empty -m w2; git -C "$d/wmsrc" rev-parse HEAD >"$d/wm2"
+		echo "linux 1" >"$d/pkgs-x86_64"; echo "linux 1" >"$d/pkgs-i686"
 		waymaker_remote_commit() { cat "$d/wm"; }
 		image_package_versions() { cat "$d/pkgs-$1"; }
+		build_iso_for_arch() { git -C "$d/wmsrc" checkout -q "$WMOS_WAYMAKER_PIN"; echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
 		mkdir -p "$d/w/tests"; printf '#!/bin/sh\n' >"$d/w/tests/run-tests.sh"; chmod +x "$d/w/tests/run-tests.sh"
 		echo tests >.gitignore; echo work >>.gitignore; g add .gitignore; g commit -qm ignore; g push -q origin main
 		g tag keep HEAD~1; g push -q origin keep
@@ -379,9 +384,9 @@ deploy_flow() {
 		# the next one of the day follows the last, not the removed one
 		echo e >f; g commit -qam three; g push -q origin main
 		deploy >/dev/null; [[ "$(git tag -l | tr '\n' ' ')" == "$t.2 keep " ]] || exit 11
-		grep -qx "waymaker w1" "$d/out/waymaker-os-$t.2-MANIFEST" && grep -q "release create $t.2 .*-MANIFEST" "$d/gh.log" || exit 12
+		grep -qx "waymaker $(cat "$d/wm")" "$d/out/waymaker-os-$t.2-MANIFEST" && grep -q "release create $t.2 .*-MANIFEST" "$d/gh.log" || exit 12
 		# a new Waymaker, main the same: released again, on the same commit
-		echo w2 >"$d/wm"; : >"$d/built"
+		cp "$d/wm2" "$d/wm"; : >"$d/built"
 		deploy >/dev/null; [[ -s "$d/built" && "$(git tag -l | tr '\n' ' ')" == "$t.3 keep " ]] || exit 13
 		[[ "$(git rev-list -n1 "$t.3")" == "$(git rev-parse HEAD)" ]] || exit 14
 		# nothing new: nothing
@@ -393,6 +398,11 @@ deploy_flow() {
 		rm "$d/out/waymaker-os-$t.4-MANIFEST"; : >"$d/built"
 		deploy >/dev/null; [[ -s "$d/built" ]] || exit 17
 		: >"$d/built"; deploy >/dev/null; [[ ! -s "$d/built" ]] || exit 18
+		# Waymaker built from another commit than the manifest's: not released
+		echo "linux 3" >"$d/pkgs-i686"
+		build_iso_for_arch() { git -C "$d/wmsrc" checkout -q HEAD~1; echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; }
+		n="$(git tag -l | wc -l)"; ! (deploy >/dev/null 2>&1) && [[ "$(git tag -l | wc -l)" == "$n" ]] || exit 19
+		build_iso_for_arch() { git -C "$d/wmsrc" checkout -q "$WMOS_WAYMAKER_PIN"; echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
 		# changes not committed, or a checkout that is not main: refused
 		echo c >f; ! (deploy >/dev/null 2>&1) || exit 7; git checkout -q f
 		echo d >f; g commit -qam local; ! (deploy >/dev/null 2>&1) || exit 8
@@ -400,6 +410,41 @@ deploy_flow() {
 	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
 }
 run deploy_flow deploy_flow
+
+# The Waymaker built is the remote's, exactly: a checkout whose history was rewritten on the
+# remote, or changed by hand, follows it, what it had kept aside; a pin is that commit.
+waymaker_follows_remote() {
+	local d r=0
+	d="$(mktemp -d)"
+	(
+		set -e
+		g() { git -c user.name=t -c user.email=t@example.org -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+		g init -q "$d/up"; echo old >"$d/up/f"; g -C "$d/up" add f; g -C "$d/up" commit -qm old
+		g clone -q --depth 1 "file://$d/up" "$d/vendor/waymaker"
+		export WMOS_VENDOR_DIR="$d/vendor" WMOS_WORK_DIR="$d/work" WMOS_OUT_DIR="$d/out" WMOS_WAYMAKER_URL="file://$d/up"
+		source lib/build-waymaker.sh
+		# here: a commit of its own and a change by hand; there: the history rewritten
+		echo mine >"$d/vendor/waymaker/f"; g -C "$d/vendor/waymaker" commit -qam mine
+		echo hand >"$d/vendor/waymaker/f"
+		g -C "$d/up" checkout -q --orphan new; echo new >"$d/up/f"; g -C "$d/up" commit -qam new
+		g -C "$d/up" branch -q -D main; g -C "$d/up" branch -q -m main
+		echo two >"$d/up/f"; g -C "$d/up" commit -qam two
+		fetch_waymaker >/dev/null 2>&1
+		[[ "$(git -C "$d/vendor/waymaker" rev-parse HEAD)" == "$(git -C "$d/up" rev-parse main)" ]] || exit 1
+		[[ "$(cat "$d/vendor/waymaker/f")" == two ]] || exit 2
+		[[ "$(git -C "$d/vendor/waymaker" for-each-ref --format='%(subject)' 'refs/heads/wmos-kept-*')" == mine ]] || exit 3
+		[[ "$(git -C "$d/vendor/waymaker" stash list | wc -l)" == 1 ]] || exit 4
+		# pinned: that commit, though main went on
+		WMOS_WAYMAKER_PIN="$(git -C "$d/up" rev-parse main~1)" fetch_waymaker >/dev/null 2>&1
+		[[ "$(cat "$d/vendor/waymaker/f")" == new ]] || exit 5
+		# and back to main, nothing more kept: what it had is the remote's
+		fetch_waymaker >/dev/null 2>&1
+		[[ "$(cat "$d/vendor/waymaker/f")" == two ]] || exit 6
+		[[ "$(git -C "$d/vendor/waymaker" for-each-ref 'refs/heads/wmos-kept-*' | wc -l)" == 1 ]] || exit 7
+	) || r=$?
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run waymaker_follows_remote waymaker_follows_remote
 
 # A build that fails stops the build, also when the caller tests it with "||" (errexit off).
 build_failure_stops() {

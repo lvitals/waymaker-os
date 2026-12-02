@@ -40,6 +40,51 @@ ensure_build_tree_owned() {
 	chown -R "$user":"$user" "$path"
 }
 
+# The commit Waymaker is built from: WMOS_WAYMAKER_PIN when set (a deploy builds the commit its
+# manifest names), else the ref ($1) as the remote has it: a branch, a tag or a commit.
+waymaker_target() {
+	local ref="$1" c
+	if [[ -n "${WMOS_WAYMAKER_PIN:-}" ]]; then
+		git -C "$WMOS_WAYMAKER_SRC" rev-parse -q --verify "$WMOS_WAYMAKER_PIN^{commit}" \
+			|| die "Waymaker has no commit $WMOS_WAYMAKER_PIN"
+		return
+	fi
+	for c in "refs/remotes/origin/$ref" "refs/tags/$ref" "$ref"; do
+		git -C "$WMOS_WAYMAKER_SRC" rev-parse -q --verify "$c^{commit}" && return
+	done
+	die "Waymaker has no branch, tag or commit $ref"
+}
+
+# The checkout moved to what is built, exactly: it is the remote's, not a place to work. What
+# was there and the remote has not (commits of a history rewritten since, changes by hand) is
+# kept aside, a branch and a stash, and said.
+waymaker_checkout() {
+	local ref="$1" target head kept
+	target="$(waymaker_target "$ref")"
+	head="$(git -C "$WMOS_WAYMAKER_SRC" rev-parse -q --verify HEAD || true)"
+	if [[ -n "$(git -C "$WMOS_WAYMAKER_SRC" status --porcelain --untracked-files=no)" ]]; then
+		git -C "$WMOS_WAYMAKER_SRC" -c user.name=waymaker-os -c user.email=waymaker-os@localhost \
+			stash push -q -m "waymaker-os: changes kept before building $target" \
+			|| die "The changes in $WMOS_WAYMAKER_SRC could not be put aside"
+		warn "Changes not committed in $WMOS_WAYMAKER_SRC kept in its stash (git stash list)"
+	fi
+	if [[ -n "$head" && "$head" != "$target" ]] \
+		&& [[ -z "$(git -C "$WMOS_WAYMAKER_SRC" for-each-ref --contains "$head" refs/remotes/origin refs/tags)" ]]; then
+		kept="wmos-kept-$(date +%Y%m%d%H%M%S)"
+		git -C "$WMOS_WAYMAKER_SRC" branch -q "$kept" "$head"
+		warn "Commits of $WMOS_WAYMAKER_SRC the remote has not kept in the branch $kept"
+	fi
+	if git -C "$WMOS_WAYMAKER_SRC" rev-parse -q --verify "refs/remotes/origin/$ref" >/dev/null \
+		&& [[ -z "${WMOS_WAYMAKER_PIN:-}" ]]; then
+		git -C "$WMOS_WAYMAKER_SRC" checkout -q -f -B "$ref" "$target"
+	else
+		git -C "$WMOS_WAYMAKER_SRC" checkout -q -f --detach "$target"
+	fi
+	[[ "$(git -C "$WMOS_WAYMAKER_SRC" rev-parse HEAD)" == "$target" ]] \
+		|| die "Waymaker could not be checked out at $target"
+	log "Waymaker at $(git -C "$WMOS_WAYMAKER_SRC" log -1 --format='%h %s')"
+}
+
 fetch_waymaker() {
 	local ref="${WMOS_WAYMAKER_REF:-main}"
 	ensure_dirs
@@ -54,23 +99,22 @@ fetch_waymaker() {
 	fi
 
 	if [[ -d "$WMOS_WAYMAKER_SRC/.git" ]]; then
-		log "Updating Waymaker in $WMOS_WAYMAKER_SRC (ref: $ref)"
-		git -C "$WMOS_WAYMAKER_SRC" fetch --tags --prune origin
-		if git -C "$WMOS_WAYMAKER_SRC" rev-parse --verify "refs/remotes/origin/$ref" >/dev/null 2>&1 \
-			|| git -C "$WMOS_WAYMAKER_SRC" rev-parse --verify "refs/tags/$ref" >/dev/null 2>&1 \
-			|| git -C "$WMOS_WAYMAKER_SRC" rev-parse --verify "$ref^{commit}" >/dev/null 2>&1; then
-			git -C "$WMOS_WAYMAKER_SRC" checkout -q "$ref"
-			git -C "$WMOS_WAYMAKER_SRC" pull --ff-only origin "$ref" 2>/dev/null || true
-		else
-			warn "Ref '$ref' not found; keeping current Waymaker checkout"
-		fi
+		log "Updating Waymaker in $WMOS_WAYMAKER_SRC (ref: ${WMOS_WAYMAKER_PIN:-$ref})"
+		git -C "$WMOS_WAYMAKER_SRC" remote set-url origin "$WMOS_WAYMAKER_URL"
+		# --force: tags moved on the remote are taken as they are there
+		local deepen=()
+		# a clone of old was shallow: a pinned commit may be under its tip
+		[[ "$(git -C "$WMOS_WAYMAKER_SRC" rev-parse --is-shallow-repository)" != true ]] || deepen=(--unshallow)
+		git -C "$WMOS_WAYMAKER_SRC" fetch -q --force --tags --prune "${deepen[@]}" origin \
+			'+refs/heads/*:refs/remotes/origin/*' \
+			|| die "Cannot fetch Waymaker from $WMOS_WAYMAKER_URL"
+		waymaker_checkout "$ref"
 	else
-		log "Cloning Waymaker from $WMOS_WAYMAKER_URL (ref: $ref)"
+		log "Cloning Waymaker from $WMOS_WAYMAKER_URL (ref: ${WMOS_WAYMAKER_PIN:-$ref})"
 		rm -rf "$WMOS_WAYMAKER_SRC"
-		if ! git clone --depth 1 --branch "$ref" "$WMOS_WAYMAKER_URL" "$WMOS_WAYMAKER_SRC"; then
-			log "Branch '$ref' missing; cloning default branch"
-			git clone --depth 1 "$WMOS_WAYMAKER_URL" "$WMOS_WAYMAKER_SRC"
-		fi
+		# the whole history: a pinned commit may not be the tip, and describe names the package
+		git clone -q "$WMOS_WAYMAKER_URL" "$WMOS_WAYMAKER_SRC" || die "Cannot clone $WMOS_WAYMAKER_URL"
+		waymaker_checkout "$ref"
 	fi
 
 	# Prefer SUDO_USER ownership so later non-root work is not blocked

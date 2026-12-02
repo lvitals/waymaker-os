@@ -241,11 +241,17 @@ deploy() {
 	export WMOS_VERSION
 	log "Deploying $WMOS_VERSION from $(git_root rev-parse --short "$commit")"
 	"$WMOS_ROOT/tests/run-tests.sh" >&2 || die "The tests failed: nothing is deployed"
+	# Waymaker as the manifest says, whatever was pushed since
+	WMOS_WAYMAKER_PIN="$(sed -n 's/^waymaker //p' "$WMOS_WORK_DIR/deploy-manifest")"
+	export WMOS_WAYMAKER_PIN
 	# not "build ... || return": that turns errexit off inside the whole build
 	for a in x86_64 i686; do
 		build_iso_for_arch "$a"
 		build_img_for_arch "$a"
 	done
+	# what was built is what the manifest says
+	[[ "$(git -C "$WMOS_WAYMAKER_SRC" rev-parse HEAD 2>/dev/null)" == "$WMOS_WAYMAKER_PIN" ]] \
+		|| die "Waymaker was built from $(git -C "$WMOS_WAYMAKER_SRC" rev-parse --short HEAD 2>/dev/null), not $WMOS_WAYMAKER_PIN: nothing is deployed"
 	(cd "$WMOS_OUT_DIR" && sha256sum "waymaker-os-$WMOS_VERSION-"*.{iso,img}) \
 		>"$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-SHA256SUMS"
 	# what it is made of: the next deploy compares with it
