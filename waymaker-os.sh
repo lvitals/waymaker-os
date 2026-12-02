@@ -37,9 +37,10 @@ Build options:
   --build-package            Build the local Waymaker pacman package only
   --version <YYYY.MM.DD>     Override image version stamp
   --waymaker-ref <ref>       Git ref for waymaker.git (default: main)
-  --deploy                   When main has commits after the last tag: test, build ISO and IMG of
-                             x86_64 and i686 (waymaker-os-<date>-<arch>.iso), and publish them as a
-                             GitHub release tagged with the date (needs gh logged in)
+  --deploy                   When main has commits after the last tag, or Waymaker or a package of
+                             the images changed since the last release (its MANIFEST): test, build
+                             ISO and IMG of x86_64 and i686 (waymaker-os-<date>-<arch>.iso), and
+                             publish them as a GitHub release tagged with the date (needs gh logged in)
   --refresh-mirrors          Rank mirrors again (ranking is reused for 24h)
   --work-dir <path>          Working directory (default: ./work)
   --out-dir <path>           Output directory (default: ./out)

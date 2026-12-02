@@ -1,4 +1,5 @@
-# Publish a release: ISO and IMG of both architectures, when main has changed since the last tag.
+# Publish a release: ISO and IMG of both architectures, when main has changed since the last tag,
+# or what the image is made of has: Waymaker, or a package of Arch Linux (32) it installs.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # shellcheck source=common.sh
@@ -46,15 +47,119 @@ deploy_check_tree() {
 	printf '%s\n' "$main"
 }
 
-# Prints the commit to release, or nothing when the last tag is already on it.
+# --- what a release is made of ------------------------------------------------------------
+#
+# Each release carries a manifest (waymaker-os-<version>-MANIFEST): the commit of waymaker-os,
+# the commit of Waymaker, and every package of each image with its version, as the
+# repositories resolve them now. A deploy makes it again: anything different is a release.
+
+# The pacman of the host, root in a user namespace only (nothing of the host is touched), or
+# that of the builder image without one. $1: the directory with pacman.conf, its db and cache.
+deploy_pacman() {
+	local dir="$1"; shift
+	local args=(--config "$dir/pacman.conf" --dbpath "$dir/db" --cachedir "$dir/cache"
+		--logfile /dev/null --noprogressbar "$@")
+	if command -v pacman >/dev/null 2>&1; then
+		unshare --map-root-user pacman "${args[@]}"
+	else
+		need_cmd podman
+		ensure_builder_image >&2
+		podman run --rm -v "$dir:$dir" "$WMOS_BUILDER_IMAGE" pacman "${args[@]}"
+	fi
+}
+
+# The commit of Waymaker a build takes now (a ref that is a commit is itself).
+waymaker_remote_commit() {
+	local out
+	out="$(git ls-remote "$WMOS_WAYMAKER_URL" "refs/heads/$WMOS_WAYMAKER_REF" "refs/tags/$WMOS_WAYMAKER_REF")" \
+		|| die "Cannot reach $WMOS_WAYMAKER_URL"
+	out="${out%%[[:space:]]*}"
+	printf '%s\n' "${out:-$WMOS_WAYMAKER_REF}"
+}
+
+# "name version" of every package the image of $1 installs, dependencies included, from the
+# repositories as they are now; those of the profile they do not have (built here) left out.
+image_package_versions() {
+	local arch="$1" dir="$WMOS_WORK_DIR/deploy-$1" repos="core extra" r pkgs
+	[[ "$arch" != i686 ]] || repos="core extra community"
+	rm -rf "$dir" && mkdir -p "$dir/db" "$dir/cache"
+	if [[ "$arch" == i686 ]]; then
+		rank_mirrors_i686 >&2
+		sed 's|$|/$arch/$repo|; s|^|Server = |' "$WMOS_WORK_DIR/mirrors-i686" >"$dir/mirrorlist"
+	else
+		rank_mirrors >&2
+		grep '^Server' "$WMOS_MIRRORLIST" >"$dir/mirrorlist"
+	fi
+	{
+		printf '[options]\nArchitecture = %s\nSigLevel = Never\n' "$arch"
+		for r in $repos; do printf '[%s]\nInclude = %s/mirrorlist\n' "$r" "$dir"; done
+	} >"$dir/pacman.conf"
+	deploy_pacman "$dir" -Sy >/dev/null 2>&1 || die "The package databases of $arch could not be fetched"
+	# the packages and groups of the profile the repositories have
+	mapfile -t pkgs < <(grep -Fxf <({ deploy_pacman "$dir" -Slq; deploy_pacman "$dir" -Sgq; } 2>/dev/null) \
+		<(grep -vE '^[[:space:]]*(#|$)' "$WMOS_ROOT/profile/packages.$arch" | tr -d '[:blank:]'))
+	(( ${#pkgs[@]} )) || die "None of the packages of $arch is in its repositories"
+	deploy_pacman "$dir" -Sp --noconfirm --print-format '%n %v' "${pkgs[@]}" 2>/dev/null | sort -u \
+		|| die "The packages of $arch could not be resolved"
+	rm -rf "$dir"
+}
+
+# The manifest of a release of commit $1 made now.
+deploy_manifest() {
+	local a
+	printf 'waymaker-os %s\n' "$1"
+	printf 'waymaker %s\n' "$(waymaker_remote_commit)"
+	for a in x86_64 i686; do
+		image_package_versions "$a" | sed "s/^/$a /"
+	done
+}
+
+# The manifest of the last release, nothing when there is none or it has none.
+last_release_manifest() {
+	local tag
+	tag="$(gh release view --json tagName -q .tagName 2>/dev/null)" || return 0
+	[[ -n "$tag" ]] || return 0
+	gh release download "$tag" -p "waymaker-os-$tag-MANIFEST" -O - 2>/dev/null || true
+}
+
+# What changed between two manifests, one line each: "<what> <old> -> <new>".
+manifest_changes() {
+	awk '
+		{ key = $1 == "waymaker" || $1 == "waymaker-os" ? $1 : $1 " " $2; val = $NF }
+		NR == FNR { old[key] = val; next }
+		{ seen[key] = 1; if (!(key in old)) print key, "(new)", val; else if (old[key] != val) print key, old[key], "->", val }
+		END { for (k in old) if (!(k in seen)) print k, old[k], "(removed)" }
+	' "$1" "$2"
+}
+
+# Prints the commit to release, or nothing when the last release has it and is made of the same.
+# The manifest of the release is left in $WMOS_WORK_DIR/deploy-manifest.
 deploy_needed() {
-	local main last
+	local main last manifest="$WMOS_WORK_DIR/deploy-manifest" old="$WMOS_WORK_DIR/deploy-manifest.last" n
 	main="$(deploy_check_tree)" || return 1
+	mkdir -p "$WMOS_WORK_DIR"
+	log "Resolving what the images are made of" >&2
+	deploy_manifest "$main" >"$manifest"
 	last="$(last_tag_commit)"
-	if [[ -n "$last" && "$last" == "$main" ]]; then
-		log "Nothing to deploy: the last tag is on $WMOS_DEPLOY_BRANCH ($(git_root rev-parse --short "$main"))" >&2
+	if [[ -z "$last" || "$last" != "$main" ]]; then
+		log "$WMOS_DEPLOY_BRANCH has commits after the last release" >&2
+		printf '%s\n' "$main"
 		return 0
 	fi
+	last_release_manifest >"$old"
+	if [[ ! -s "$old" ]]; then
+		log "The last release does not say what it is made of: released again" >&2
+		printf '%s\n' "$main"
+		return 0
+	fi
+	n="$(manifest_changes "$old" "$manifest" | wc -l)"
+	if (( n == 0 )); then
+		log "Nothing to deploy: the last release is $WMOS_DEPLOY_BRANCH ($(git_root rev-parse --short "$main")), Waymaker and the packages as they are now" >&2
+		return 0
+	fi
+	log "Changed since the last release ($n):" >&2
+	manifest_changes "$old" "$manifest" | sort | head -n 20 | sed 's/^/[waymaker-os]   /' >&2
+	(( n <= 20 )) || log "  ... and $((n - 20)) more" >&2
 	printf '%s\n' "$main"
 }
 
@@ -64,6 +169,7 @@ deploy_files() {
 		printf '%s\n' "$WMOS_OUT_DIR/$(iso_name_for "$a")" "$WMOS_OUT_DIR/$(img_name_for "$a")"
 	done
 	printf '%s\n' "$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-SHA256SUMS"
+	printf '%s\n' "$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-MANIFEST"
 }
 
 # The release is made as a draft with its files, and published last: the tag (which tells the
@@ -142,5 +248,7 @@ deploy() {
 	done
 	(cd "$WMOS_OUT_DIR" && sha256sum "waymaker-os-$WMOS_VERSION-"*.{iso,img}) \
 		>"$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-SHA256SUMS"
+	# what it is made of: the next deploy compares with it
+	cp "$WMOS_WORK_DIR/deploy-manifest" "$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-MANIFEST"
 	deploy_publish "$commit"
 }
