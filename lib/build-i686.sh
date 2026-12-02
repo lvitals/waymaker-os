@@ -24,7 +24,8 @@ write_pacman_conf_i686() {
 # Arch Linux 32 has no reflector status feed: time a real database download.
 rank_mirrors_i686() {
 	local list="$WMOS_WORK_DIR/mirrors-i686" m
-	if [[ "${WMOS_REFRESH_MIRRORS:-0}" -eq 0 && -n "$(find "$list" -mmin -1440 2>/dev/null)" ]]; then
+	# its mirrors come and go: a ranking is kept a few hours only
+	if [[ "${WMOS_REFRESH_MIRRORS:-0}" -eq 0 && -n "$(find "$list" -mmin "-${WMOS_MIRROR_TTL_I686:-360}" 2>/dev/null)" ]]; then
 		return
 	fi
 	log "Ranking Arch Linux 32 mirrors"

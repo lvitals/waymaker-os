@@ -27,9 +27,14 @@ keep_complete() {
 }
 
 # download_packages <root> <pacman.conf> <package...>: from 10 to 45 percent
+# what has come so far, in KiB: the databases first, then the packages
+# (du complains of a folder not made yet: pipefail must not end the download for it)
+downloaded() { { du -skc "$@" 2>/dev/null || true; } | tail -n1 | cut -f1; }
+
+# download_packages <root> <pacman.conf> <package...>: from 10 to 45 percent
 download_packages() {
-	local root="$1" conf="$2" cache="$1/var/cache/pacman/pkg" log="${WMOS_PACMAN_LOG:-/tmp/wmos-pacman.log}"
-	local pid try rc now last_kib last_time start_kib kib total percent shown=10
+	local root="$1" conf="$2" cache="${WMOS_PACKAGE_CACHE:-$1/var/cache/pacman/pkg}" log="${WMOS_PACMAN_LOG:-/tmp/wmos-pacman.log}"
+	local sync="$1/var/lib/pacman/sync" pid try rc last_kib last_time kib packages start total=0 size percent shown=10
 	shift 2
 	mkdir -p "$cache" "$root/var/lib/pacman"
 	for ((try = 1; try <= DOWNLOAD_TRIES; try++)); do
@@ -37,37 +42,39 @@ download_packages() {
 			</dev/null >"$log" 2>&1 &
 		pid=$!
 		last_time=$SECONDS total=0
-		last_kib="$(du -sk "$cache" | cut -f1)" start_kib="$last_kib"
+		last_kib="$(downloaded "$cache" "$sync")" start="$(downloaded "$cache")"
 		while kill -0 "$pid" 2>/dev/null; do
 			sleep 1
-			kib="$(du -sk "$cache" 2>/dev/null | cut -f1)" || kib="$last_kib"
+			kib="$(downloaded "$cache" "$sync")"
+			kib="${kib:-$last_kib}"
+			# the bar: the packages alone
+			packages="$(downloaded "$cache")"
 			if (( total == 0 )); then
-				total="$(awk '/^Total Download Size:/ { print int($4 * ($5 == "GiB" ? 1048576 : 1024)) }' "$log")"
-				total="${total:-0}"
-				# the databases come first, outside the cache: they have their own time
-				if (( total == 0 )); then
-					if (( SECONDS - last_time >= STALL_SECONDS * 2 )); then kill "$pid" 2>/dev/null || true; break; fi
-					continue
-				fi
-				total=$((start_kib + total)) last_time=$SECONDS last_kib="$kib"
+				size="$(awk '/^Total Download Size:/ { print int($4 * ($5 == "GiB" ? 1048576 : 1024)) }' "$log")"
+				if [[ -n "$size" ]]; then total=$((start + size)); fi
 			fi
 			if (( total > 0 )); then
-				percent=$((10 + 35 * kib / total))
+				percent=$((10 + 35 * (packages - start) / (total - start > 0 ? total - start : 1)))
 				(( percent <= 45 )) || percent=45
 				if (( percent > shown )); then progress "$percent" stage_download; shown=$percent; fi
 			fi
-			now=$SECONDS
-			if (( now - last_time >= STALL_SECONDS )); then
-				# nothing to count while signatures are checked: all is there then
-				if (( kib - last_kib < STALL_KIB && kib < total )); then kill "$pid" 2>/dev/null || true; break; fi
-				last_time=$now last_kib=$kib
+			if (( SECONDS - last_time >= STALL_SECONDS )); then
+				# all there: the signatures are being checked, nothing more comes
+				if (( kib - last_kib < STALL_KIB && (total == 0 || packages < total) )); then
+					kill "$pid" 2>/dev/null || true
+					break
+				fi
+				last_time=$SECONDS last_kib=$kib
 			fi
 		done
 		rc=0
 		wait "$pid" || rc=$?
-		if (( rc == 0 )); then return 0; fi
+		if (( rc == 0 )); then
+			if (( shown < 45 )); then progress 45 stage_download; fi
+			return 0
+		fi
 		keep_complete "$cache"
-		rm -f "$root/var/lib/pacman/db.lck"
+		rm -f "$root/var/lib/pacman/db.lck" "$sync"/*.part
 		tail -n 5 "$log"
 		log "Download attempt $try of $DOWNLOAD_TRIES did not finish"
 		demote_mirror

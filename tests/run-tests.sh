@@ -353,6 +353,40 @@ build_failure_stops() {
 }
 run build_failure_stops build_failure_stops
 
+# The ranking of Arch Linux 32 is kept 6 hours.
+mirrors32_ttl() {
+	local d
+	d="$(mktemp -d)"
+	(
+		export WMOS_WORK_DIR="$d"; source lib/build-iso.sh
+		curl() { echo "1000 200"; }
+		echo old >"$d/mirrors-i686"
+		touch -d '5 hours ago' "$d/mirrors-i686"; rank_mirrors_i686 >/dev/null; [[ "$(cat "$d/mirrors-i686")" == old ]] || exit 1
+		touch -d '7 hours ago' "$d/mirrors-i686"; rank_mirrors_i686 >/dev/null; [[ "$(cat "$d/mirrors-i686")" != old ]] || exit 2
+	); local r=$?; rm -rf "$d"; return $r
+}
+run mirrors32_ttl mirrors32_ttl
+# A mirror that crawls while the databases come is left too.
+download_db_stall() {
+	local d r=0
+	d="$(mktemp -d)"; mkdir "$d/bin"; printf 'Server = slow\nServer = good\n' >"$d/mirrors"
+	cat >"$d/bin/pacman" <<'PAC'
+#!/bin/bash
+s="$FAKE/root/var/lib/pacman/sync"; mkdir -p "$s"
+if grep -m1 Server "$FAKE/mirrors" | grep -q slow; then echo x >"$s/extra.db.part"; exec sleep 60; fi
+dd if=/dev/zero of="$s/extra.db" bs=1M count=2 status=none; echo "Total Download Size:  1.00 MiB"
+dd if=/dev/zero of="$FAKE/root/var/cache/pacman/pkg/a.pkg.tar.zst" bs=1M count=1 status=none
+PAC
+	chmod +x "$d/bin/pacman"
+	FAKE="$d" PATH="$d/bin:$PATH" WMOS_STALL_SECONDS=2 WMOS_MIRRORLIST_FILE="$d/mirrors" WMOS_PACMAN_LOG="$d/log" \
+		timeout 40 bash -euo pipefail -c 'log() { echo "$*"; }; progress() { :; }
+		source installer/scripts/wmos-download.sh; download_packages "$FAKE/root" conf x' >"$d/out" || r=1
+	grep -q 'Slow mirror.*slow' "$d/out" && [[ "$(head -n1 "$d/mirrors")" == "Server = good" ]] || r=2
+	[[ ! -e "$d/root/var/lib/pacman/sync/extra.db.part" ]] || r=3
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run download_db_stall download_db_stall
+
 # A QEMU left behind would keep the build lock: stopping the script stops it.
 run qemu_not_orphan bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
 	export WMOS_OUT_DIR="$WMOS_WORK_DIR"

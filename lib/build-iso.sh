@@ -224,6 +224,51 @@ RUN printf 'root:1:65535\n' | tee /etc/subuid >/etc/subgid \
 EOF
 }
 
+# The packages of the image, into the cache mkarchiso takes them from (its podman volume),
+# leaving a mirror that crawls for the next one; the order found is kept for mkarchiso and next time.
+# Only fetched here: they are checked when mkarchiso installs them. $1 arch, $2 profile.
+prefetch_packages() {
+	local arch="$1" profile="$2" dir="$WMOS_WORK_DIR/prefetch-$1" repos="core extra" r
+	[[ "$arch" != i686 ]] || repos="core extra community"
+	rm -rf "$dir" && mkdir -p "$dir"
+	if [[ "$arch" == i686 ]]; then
+		sed 's|$|/$arch/$repo|; s|^|Server = |' "$WMOS_WORK_DIR/mirrors-i686" >"$dir/mirrorlist"
+	else
+		grep '^Server' "$WMOS_MIRRORLIST" >"$dir/mirrorlist"
+	fi
+	{
+		printf '[options]\nArchitecture = %s\nSigLevel = Never\nParallelDownloads = 5\n' "$arch"
+		printf '[waymaker-local]\nServer = file://%s/%s\n' "$WMOS_REPO_DIR" "$arch"
+		for r in $repos; do printf '[%s]\nInclude = /w/mirrorlist\n' "$r"; done
+	} >"$dir/pacman.conf"
+	grep -vE '^[[:space:]]*(#|$)' "$profile/packages.$arch" >"$dir/packages"
+	log "Fetching the packages of the image ($arch)"
+	# a slow mirror is one that brings less than this in this time
+	podman run --rm --init -v "$dir:/w" -v "$WMOS_REPO_DIR:$WMOS_REPO_DIR:ro" \
+		-v "$WMOS_ROOT/installer/scripts:/s:ro" \
+		-v "waymaker-os-pacman-cache$([[ "$arch" != i686 ]] || echo 32):/var/cache/pacman/pkg" \
+		-e WMOS_MIRRORLIST_FILE=/w/mirrorlist -e WMOS_PACKAGE_CACHE=/var/cache/pacman/pkg \
+		-e WMOS_PACMAN_LOG=/w/pacman.log -e WMOS_STALL_SECONDS="${WMOS_STALL_SECONDS:-30}" \
+		-e WMOS_STALL_KIB="${WMOS_STALL_KIB:-300}" -e WMOS_DOWNLOAD_TRIES="${WMOS_DOWNLOAD_TRIES:-12}" \
+		"$WMOS_BUILDER_IMAGE" bash -euc '
+			log() { printf "[waymaker-os]   %s\n" "$*"; }
+			progress() { :; }
+			source /s/wmos-download.sh
+			mapfile -t pkgs </w/packages
+			download_packages /r /w/pacman.conf "${pkgs[@]}"
+		' || warn "Not every package was fetched: mkarchiso fetches the rest"
+	# the mirrors as they were left: the slow ones last
+	if [[ "$arch" == i686 ]]; then
+		sed -n 's|^Server = \(.*\)/\$arch/\$repo$|\1|p' "$dir/mirrorlist" >"$WMOS_WORK_DIR/mirrors-i686.new"
+		[[ ! -s "$WMOS_WORK_DIR/mirrors-i686.new" ]] || mv -f "$WMOS_WORK_DIR/mirrors-i686.new" "$WMOS_WORK_DIR/mirrors-i686"
+		rm -f "$WMOS_WORK_DIR/mirrors-i686.new"
+		prepare_pacman_conf "$arch" "$profile/pacman.conf"
+	else
+		cp "$dir/mirrorlist" "$WMOS_MIRRORLIST"
+	fi
+	rm -rf "$dir"
+}
+
 run_mkarchiso() {
 	local backend="$1" arch="$2" profile="$3"
 	local work="$WMOS_WORK_DIR/iso-$arch" dir
@@ -293,6 +338,9 @@ build_iso_for_arch() {
 	fi
 	profile="$(stage_profile "$arch" "$releng")"
 	rm -f "$WMOS_OUT_DIR/$(iso_name_for "$arch")"
+	if [[ "$backend" == podman ]]; then
+		prefetch_packages "$arch" "$profile"
+	fi
 	run_mkarchiso "$backend" "$arch" "$profile"
 
 	out_iso="$WMOS_OUT_DIR/$(iso_name_for "$arch")"
