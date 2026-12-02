@@ -321,7 +321,7 @@ deploy_flow() {
 		echo a >f; g add f; g commit -qm one; g remote add origin "$d/remote.git"; g push -q origin main
 		mkdir -p "$d/bin"
 		# gh as a log of what it is asked; publishing makes the tag, as GitHub does
-		printf '#!/bin/bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"api user"*) echo t ;;\n"repo view"*) echo WRITE ;;\n"release edit"*) cd "%s/w"; git tag -f "$3" "$(cat %s/target)"; git push -q -f origin "$3" ;;\n"release create"*) for x; do [[ $p == --target ]] && echo "$x" >%s/target; p=$x; done ;;\n"release view"*" url"*) echo https://example.org/r ;;\n"release view"*) exit 1 ;;\nesac\n' "$d" "$d" "$d" "$d" >"$d/bin/gh"
+		printf '#!/bin/bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"api user"*) echo t ;;\n"repo view"*) echo WRITE ;;\n"release edit"*) cd "%s/w"; git tag -f "$3" "$(cat %s/target)"; git push -q -f origin "$3" ;;\n"release create"*) for x; do [[ $p == --target ]] && echo "$x" >%s/target; p=$x; done ;;\n"release view"*" url"*) echo https://example.org/r ;;\n"release list"*) git -C "%s/w" tag -l "2*" ;;\n"release delete"*) cd "%s/w"; git push -q origin ":refs/tags/$3" ;;\n"release view"*) exit 1 ;;\nesac\n' "$d" "$d" "$d" "$d" "$d" "$d" >"$d/bin/gh"
 		chmod +x "$d/bin/gh"; export PATH="$d/bin:$PATH"
 		export WMOS_ROOT="$d/w" WMOS_OUT_DIR="$d/out" WMOS_WORK_DIR="$d/work"; mkdir -p "$d/out"
 		source "$OLDPWD/lib/deploy.sh"; WMOS_ROOT="$d/w"
@@ -329,6 +329,7 @@ deploy_flow() {
 		build_img_for_arch() { echo img >"$WMOS_OUT_DIR/$(img_name_for "$1")"; }
 		mkdir -p "$d/w/tests"; printf '#!/bin/sh\n' >"$d/w/tests/run-tests.sh"; chmod +x "$d/w/tests/run-tests.sh"
 		echo tests >.gitignore; echo work >>.gitignore; g add .gitignore; g commit -qm ignore; g push -q origin main
+		g tag keep HEAD~1; g push -q origin keep
 		# no tag yet: deployed
 		deploy >/dev/null; [[ "$(sort "$d/built" | tr '\n' ' ')" == "i686 x86_64 " ]] || exit 1
 		t="$(date +%Y.%m.%d)"
@@ -340,6 +341,12 @@ deploy_flow() {
 		# a new commit: another release of the same day
 		echo b >f; g commit -qam two; g push -q origin main
 		deploy >/dev/null; [[ -s "$d/built" ]] && git rev-parse -q --verify "refs/tags/$t.1" >/dev/null || exit 6
+		# only the last release stays, with its tag, there and here; other tags stay
+		[[ "$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||' | tr '\n' ' ')" == "$t.1 keep " ]] || exit 9
+		[[ "$(git tag -l | tr '\n' ' ')" == "$t.1 keep " ]] && grep -q "release delete $t --yes --cleanup-tag" "$d/gh.log" || exit 10
+		# the next one of the day follows the last, not the removed one
+		echo e >f; g commit -qam three; g push -q origin main
+		deploy >/dev/null; [[ "$(git tag -l | tr '\n' ' ')" == "$t.2 keep " ]] || exit 11
 		# changes not committed, or a checkout that is not main: refused
 		echo c >f; ! (deploy >/dev/null 2>&1) || exit 7; git checkout -q f
 		echo d >f; g commit -qam local; ! (deploy >/dev/null 2>&1) || exit 8
@@ -376,6 +383,18 @@ mirrors32_ttl() {
 	); local r=$?; rm -rf "$d"; return $r
 }
 run mirrors32_ttl mirrors32_ttl
+# Every mirror of the official list is ranked; the known ones when it cannot be read.
+mirrors32_list() {
+	(
+		source lib/build-iso.sh
+		curl() { [[ "$*" == *mirrorlist* ]] || return 1
+			printf '## Brazil\n#Server = https://mirror.ufscar.br/archlinux32/$arch/$repo\n#Server = http://x.org/a/$arch/$repo\n'; }
+		[[ "$(arch32_mirrors | tr '\n' ' ')" == "https://mirror.ufscar.br/archlinux32 $WMOS_ARCH32_MIRROR " ]] || exit 1
+		curl() { return 22; }
+		[[ "$(arch32_mirrors 2>/dev/null | wc -l)" == "${#WMOS_ARCH32_FALLBACK_MIRRORS[@]}" ]] || exit 2
+	)
+}
+run mirrors32_list mirrors32_list
 # A mirror that crawls while the databases come is left too.
 download_db_stall() {
 	local d r=0

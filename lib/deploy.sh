@@ -16,16 +16,19 @@ last_tag_commit() {
 	git_root rev-list -n1 "$tag"
 }
 
-# The version of today; a second release of the same day gets .1, .2...
+# Tags named as the releases are: YYYY.MM.DD, then YYYY.MM.DD.N.
+WMOS_RELEASE_TAG='^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'
+
+# The version of today; a later release of the same day gets .1, .2... after the last one,
+# also when the earlier ones were removed.
 deploy_version() {
-	local base n=0 version
+	local base n=-1 tag i
 	base="$(date +%Y.%m.%d)"
-	version="$base"
-	while git_root rev-parse -q --verify "refs/tags/$version" >/dev/null; do
-		n=$((n + 1))
-		version="$base.$n"
-	done
-	printf '%s\n' "$version"
+	while read -r tag; do
+		[[ "$tag" == "$base" ]] && i=0 || i="${tag#"$base".}"
+		(( i > n )) && n=$i
+	done < <(git_root tag -l "$base" "$base.*" | grep -E "$WMOS_RELEASE_TAG")
+	if (( n < 0 )); then printf '%s\n' "$base"; else printf '%s.%s\n' "$base" "$((n + 1))"; fi
 }
 
 # What is built must be what is tagged: the checkout is main as it is on the remote, unchanged.
@@ -82,6 +85,29 @@ Check the files with: sha256sum -c waymaker-os-$WMOS_VERSION-SHA256SUMS"
 	gh release edit "$WMOS_VERSION" --draft=false >/dev/null || die "The release $WMOS_VERSION stays a draft: publish it on GitHub"
 	git_root fetch -q --tags "$WMOS_DEPLOY_REMOTE" || true
 	log "Released: $(gh release view "$WMOS_VERSION" --json url -q .url)"
+	deploy_prune "$WMOS_VERSION"
+}
+
+# Only the release just published stays: the others are deleted with their tags, on GitHub
+# and here, and so are the tags named as releases that have none. The new one is out
+# already, so what cannot be deleted is only reported.
+deploy_prune() {
+	local keep="$1" tag releases
+	releases="$(gh release list --limit 1000 --json tagName -q '.[].tagName')" \
+		|| { warn "The releases could not be listed: the earlier ones stay"; return 0; }
+	while read -r tag; do
+		[[ -n "$tag" && "$tag" != "$keep" ]] || continue
+		log "Removing the release $tag"
+		gh release delete "$tag" --yes --cleanup-tag >/dev/null || warn "The release $tag could not be removed"
+	done <<<"$releases"
+	while read -r tag; do
+		[[ "$tag" != "$keep" ]] || continue
+		git_root push -q "$WMOS_DEPLOY_REMOTE" ":refs/tags/$tag" || warn "The tag $tag could not be removed from $WMOS_DEPLOY_REMOTE"
+	done < <(git_root ls-remote --tags --refs "$WMOS_DEPLOY_REMOTE" | sed 's|.*refs/tags/||' | grep -E "$WMOS_RELEASE_TAG")
+	while read -r tag; do
+		[[ "$tag" != "$keep" ]] || continue
+		git_root tag -d "$tag" >/dev/null
+	done < <(git_root tag -l | grep -E "$WMOS_RELEASE_TAG")
 }
 
 # The account gh uses must be able to publish here. Not "gh auth status": it fails when any
