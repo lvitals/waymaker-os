@@ -129,6 +129,21 @@ int main(void)
 	wmos_set(&cfg, "home_layout", "none");
 	disks_reset();
 
+	/* two disks: the system in all of one; the other, all of it, for /home: the first one is kept */
+	says(disk_auto(2, &cfg, 1, 0), "", "whole, the system");
+	says(disk_auto(3, &cfg, 1, 0), "", "whole, the other disk");
+	sane("two disks");
+	has("table /dev/sdc gpt;", "the first disk is kept");
+	has("table /dev/sdd gpt;", "the second disk");
+	check(disks_root() == 2 && find(3, "/home") >= 0 && find(2, "/home") < 0, "the system in one, /home in the other");
+	says(disks_check(&cfg, 1), "", "two disks");
+	disks_undo();
+	check(disks_root() == 2 && find(3, "/home") < 0, "undone: the first disk as it was made");
+	/* made again by hand, beside the system in the other disk */
+	says(disk_new_table(3), "", "the second disk wiped");
+	check(disks_root() == 2, "wiping another disk keeps the system");
+	disks_reset();
+
 	/* what cannot be done */
 	says(disk_auto(3, &cfg, 0, 1), "", "free space of an MBR disk");
 	sane("MBR");

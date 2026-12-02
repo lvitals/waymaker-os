@@ -495,10 +495,25 @@ const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside)
 		boot = 1024 * DISK_MIB;
 	disks_begin();
 	keep();
-	/* from the disks as they are */
-	now = first;
-	now.next_id = before.next_id;
+	/* from this disk as it is: what was made in the others is kept */
+	now.d[disk] = first.d[disk];
 	d = &now.d[disk];
+	/* the system is in another disk already: this one is for the personal files */
+	if (disks_root() >= 0) {
+		why = beside ? NULL : disk_new_table(disk);
+		if (!why)
+			why = largest_free(disk, &start, &room);
+		if (!why && room < 4 * DISK_GIB)
+			why = "pt_no_space";
+		if (!why)
+			why = disk_create(disk, start, room, "/home", fs, NULL);
+		disks_end();
+		if (why) {
+			disks_undo();
+			now = before;
+		}
+		return why;
+	}
 	if (beside) {
 		int widest = -1;
 
@@ -553,19 +568,27 @@ const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside)
 		room -= boot;
 	}
 	if (!why && strcmp(home, "other") == 0) {
+		/* the free space each other disk has as it is (a /home made before is made again) */
 		for (k = 0; k < now.count; k++) {
+			Disk kept = now.d[k];
 			long long s, z;
 
-			if (k != disk && !largest_free(k, &s, &z) && z > other_size) {
+			if (k == disk)
+				continue;
+			now.d[k] = first.d[k];
+			if (!largest_free(k, &s, &z) && z > other_size) {
 				other = k;
 				other_start = s;
 				other_size = z;
 			}
+			now.d[k] = kept;
 		}
-		if (other < 0 || other_size < 4 * DISK_GIB)
+		if (other < 0 || other_size < 4 * DISK_GIB) {
 			why = "pt_no_other";
-		else
+		} else {
+			now.d[other] = first.d[other];
 			why = disk_create(other, other_start, other_size, "/home", fs, NULL);
+		}
 	} else if (!why && percent > 0) {
 		long long part = down(room / 100 * percent);
 
