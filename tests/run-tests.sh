@@ -120,7 +120,7 @@ run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_che
 	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
 run faces grep -q '"/usr/share/WPrefs/faces"' installer/src/faces.c
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
-run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium; do bash -n target/i686/$p/PKGBUILD || exit 1; done
+run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium lua; do bash -n target/i686/$p/PKGBUILD || exit 1; done
 	source lib/build-i686.sh; [[ " ${WMOS_I686_PACKAGES[*]} " == *" libsodium "* ]]'
 
 # The paths compiled in must be those of the package (WPrefs finds its icons by them).

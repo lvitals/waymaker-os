@@ -1,0 +1,16 @@
+# Arch Linux 32 is between two Lua 5.4: libinput needs lua54 (5.4.9), wireplumber still
+# needs lua (5.4.7), and both ship the same files. This lua is lua54, as Arch Linux x86_64
+# has it (there lua is 5.5): nothing of its own, what needs lua gets lua54's library.
+pkgname=lua
+pkgver=5.4.9
+pkgrel=1.1
+pkgdesc="Lua 5.4, as lua54 (Waymaker OS, i686)"
+arch=('i686')
+url="https://www.lua.org/"
+license=('MIT')
+depends=('lua54')
+options=('!debug')
+
+package() {
+  :
+}
