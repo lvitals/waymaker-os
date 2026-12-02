@@ -447,6 +447,15 @@ const char *disk_set_format(int disk, int part, const char *fs)
 	return NULL;
 }
 
+const char *disk_restore(int disk)
+{
+	if (disk < 0 || disk >= now.count)
+		return "pt_choose";
+	keep();
+	now.d[disk] = first.d[disk];
+	return NULL;
+}
+
 const char *disk_new_table(int disk)
 {
 	Disk *d;
@@ -481,7 +490,43 @@ static const char *largest_free(int disk, long long *start, long long *size)
 	return *size ? NULL : "pt_no_room";
 }
 
+/* /home in disk as it was read: all of it, or its largest free space */
+static const char *make_home(int disk, const char *fs, int whole)
+{
+	long long start = 0, size = 0;
+	const char *why;
+
+	now.d[disk] = first.d[disk];
+	why = whole ? disk_new_table(disk) : NULL;
+	if (!why && (largest_free(disk, &start, &size) || size < 4 * DISK_GIB))
+		why = whole ? "pt_no_space" : "pt_no_other";
+	return why ? why : disk_create(disk, start, size, "/home", fs, NULL);
+}
+
+const char *disk_home(int disk, const WMOSConfig *cfg, int whole)
+{
+	State before = now;
+	const char *why;
+
+	if (disk < 0 || disk >= now.count)
+		return "pt_choose";
+	disks_begin();
+	keep();
+	why = make_home(disk, wmos_get(cfg, "filesystem"), whole);
+	disks_end();
+	if (why) {
+		disks_undo();
+		now = before;
+	}
+	return why;
+}
+
 const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside)
+{
+	return disk_auto_home(disk, cfg, uefi, beside, -1, 0);
+}
+
+const char *disk_auto_home(int disk, const WMOSConfig *cfg, int uefi, int beside, int home_disk, int home_whole)
 {
 	const char *why = NULL, *fs = wmos_get(cfg, "filesystem"), *home = wmos_get(cfg, "home_layout");
 	long long start = 0, room = 0, boot = atoll(wmos_get(cfg, "boot_size")) * DISK_MIB, best = 0;
@@ -501,13 +546,7 @@ const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside)
 	d = &now.d[disk];
 	/* the system is in another disk already: this one is for the personal files */
 	if (disks_root() >= 0) {
-		why = beside ? NULL : disk_new_table(disk);
-		if (!why)
-			why = largest_free(disk, &start, &room);
-		if (!why && room < 4 * DISK_GIB)
-			why = "pt_no_space";
-		if (!why)
-			why = disk_create(disk, start, room, "/home", fs, NULL);
+		why = make_home(disk, fs, !beside);
 		disks_end();
 		if (why) {
 			disks_undo();
@@ -568,7 +607,10 @@ const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside)
 		start += boot;
 		room -= boot;
 	}
-	if (!why && strcmp(home, "other") == 0) {
+	if (!why && strcmp(home, "other") == 0 && home_disk >= 0) {
+		/* the disk chosen for it: all of it, or its free space */
+		why = home_disk == disk || home_disk >= now.count ? "pt_no_other" : make_home(home_disk, fs, home_whole);
+	} else if (!why && strcmp(home, "other") == 0) {
 		/* the free space each other disk has as it is (a /home made before is made again) */
 		for (k = 0; k < now.count; k++) {
 			Disk kept = now.d[k];

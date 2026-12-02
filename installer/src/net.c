@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "net.h"
 #include "job.h"
+#include "online.h"
 #include "sysdata.h"
 
 #include <WINGs/WUtil.h>
@@ -195,7 +196,10 @@ static const char *const read_saved[] = { "nmcli", "-t", "-f", "NAME,UUID,TYPE",
 static const char *read_addresses[] = {
 	"nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", NULL, NULL
 };
-static const char *read_online[] = { "bash", NULL, NULL };
+/* curl, on the first mirrors one after the other, until one answers */
+static const char *read_online[ONLINE_ARGS];
+static char mirrors[ONLINE_TRIES][ONLINE_URL];
+static int mirror_count, mirror;
 
 static const struct {
 	const char *const *argv;
@@ -218,6 +222,11 @@ static const NetDevice *find(const NetState *s, const char *type, int only_conne
 
 static void step_ended(int status, char *out)
 {
+	/* that mirror did not answer: the next one is asked */
+	if (steps[step].argv == read_online && status != 0 && ++mirror < mirror_count) {
+		run_step();
+		return;
+	}
 	if (!steps[step].parse(status, out))
 		step = COUNT(steps) - 2;
 	step++;
@@ -234,18 +243,19 @@ static void run_step(void)
 				continue;
 			read_addresses[6] = d->name;
 		}
-		if (steps[step].argv == read_online) {
+		if (steps[step].argv == read_online && mirror == 0) {
 			/* shown already: without a connection the answer takes a while */
 			now = next;
 			if (changed)
 				changed(changed_data);
-			if (next.running && !find(&next, NULL, 1)) {
+			mirror_count = online_urls(mirrors, ONLINE_TRIES);
+			if ((next.running && !find(&next, NULL, 1)) || !mirror_count) {
 				next.online = 0;
 				continue;
 			}
 		}
 		if (steps[step].argv == read_online)
-			read_online[1] = wmos_script("wmos-online.sh");
+			online_argv(mirrors[mirror], read_online);
 		if (job_run(&reading, steps[step].argv, 0, step_ended) == 0)
 			return;
 	}
@@ -260,7 +270,7 @@ static void read_now(void)
 		return;
 	memset(&next, 0, sizeof next);
 	next.online = now.online;
-	step = 0;
+	step = mirror = 0;
 	run_step();
 }
 

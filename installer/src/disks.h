@@ -57,8 +57,15 @@ const char *disk_resize(int disk, int part, long long size);
 const char *disk_set_use(int disk, int part, const char *use);
 const char *disk_set_format(int disk, int part, const char *fs);
 const char *disk_new_table(int disk);
+/* /home in that disk: all of it, or its free space */
+const char *disk_home(int disk, const WMOSConfig *cfg, int whole);
+/* the disk as it was read: what was asked of it is forgotten */
+const char *disk_restore(int disk);
 /* all of the disk, or beside what it has (a partition is shrunk when there is no free space) */
 const char *disk_auto(int disk, const WMOSConfig *cfg, int uefi, int beside);
+/* the same, with home_layout "other": /home on home_disk (-1: the one with the most free space),
+ * on all of it (home_whole) or on its free space */
+const char *disk_auto_home(int disk, const WMOSConfig *cfg, int uefi, int beside, int home_disk, int home_whole);
 /* changes that count as one, as dragging does */
 void disks_begin(void);
 void disks_end(void);

@@ -30,8 +30,11 @@ static struct {
 	int index[MAX_SEGMENTS], count;
 	WMWidget *bar;
 	WMList *table;
-	WMButton *create, *remove, *undo, *reset, *wipe, *beside, *whole;
-	WMPopUpButton *device, *use, *format;
+	WMButton *create, *remove, *undo, *reset, *wipe;
+	WMPopUpButton *device, *use, *format, *preset, *home;
+	/* the disk the system was put on by a preset, and how; where /home goes */
+	int auto_disk, auto_beside, home_disk, home_whole;
+	int home_values[3 + 2 * DISKS_MAX][2], home_count;	/* layout (0 none, 50, 70, -1 a disk), disk or whole */
 	WMSlider *slider;
 	WMTextField *size;
 	WMLabel *name, *range, *pending;
@@ -48,6 +51,7 @@ static struct {
 
 static void show(void);
 static void show_options(void);
+static void show_presets(void);
 
 /* --- colors, GParted's --- */
 static WMColor *rgb(unsigned v)
@@ -386,8 +390,7 @@ static void show(void)
 	pending = disks_pending(text, sizeof text);
 	wmos_enable_button(pg.reset, pending > 0);
 	wmos_enable_button(pg.wipe, d != NULL);
-	wmos_enable_button(pg.whole, d != NULL);
-	wmos_enable_button(pg.beside, d && pg.count > 0);
+	show_presets();
 	snprintf(size, sizeof size, "%d", pending);
 	{
 		char line[900], words[800];
@@ -505,18 +508,128 @@ static void do_wipe(WMWidget *w, void *data)
 	done(disk_new_table(pg.disk));
 }
 
-static void do_auto(WMWidget *w, void *data)
+/* --- what is done at once: the system in a disk, /home with it or apart --- */
+
+/* the disk the system is in, or would be put in */
+static int system_disk(void)
 {
-	const char *why = disk_auto(pg.disk, &pg.app->cfg, wmos_has_uefi(), data != NULL);
+	return disks_root() >= 0 ? disks_root() : pg.disk;
+}
+
+static void show_presets(void)
+{
+	const char *home = wmos_get(&pg.app->cfg, "home_layout");
+	char text[200], size[32];
+	int i, sel = 0, sys = system_disk();
+
+	if (!pg.preset)
+		return;
+	while (WMGetPopUpButtonNumberOfItems(pg.preset) > 0)
+		WMRemovePopUpButtonItem(pg.preset, 0);
+	WMAddPopUpButtonItem(pg.preset, tr("pt_preset_manual"));
+	WMAddPopUpButtonItem(pg.preset, tr("pt_whole"));
+	WMAddPopUpButtonItem(pg.preset, tr("pt_beside"));
+	WMSetPopUpButtonItemEnabled(pg.preset, 2, pg.count > 0);
+	/* what was done to the disk shown: the system, or /home, put in it at once */
+	if (pg.auto_disk == pg.disk && disks_root() == pg.auto_disk)
+		WMSetPopUpButtonSelectedItem(pg.preset, 1 + pg.auto_beside);
+	else if (strcmp(home, "other") == 0 && pg.home_disk == pg.disk && disks_with_use("/home"))
+		WMSetPopUpButtonSelectedItem(pg.preset, 1 + !pg.home_whole);
+	else
+		WMSetPopUpButtonSelectedItem(pg.preset, 0);
+	WMSetPopUpButtonEnabled(pg.preset, disks_get(pg.disk) != NULL);
+
+	while (WMGetPopUpButtonNumberOfItems(pg.home) > 0)
+		WMRemovePopUpButtonItem(pg.home, 0);
+	pg.home_count = 0;
+#define HOME(layout, disk, label) do { pg.home_values[pg.home_count][0] = (layout); \
+	pg.home_values[pg.home_count][1] = (disk); pg.home_count++; WMAddPopUpButtonItem(pg.home, (label)); } while (0)
+	HOME(0, 0, tr("home_none"));
+	HOME(50, 0, tr("home_50"));
+	HOME(70, 0, tr("home_70"));
+	if (strcmp(home, "50") == 0 || strcmp(home, "70") == 0)
+		sel = home[0] == '5' ? 1 : 2;
+	for (i = 0; i < disks_count(); i++) {
+		const Disk *d = disks_get(i);
+
+		if (i == sys)
+			continue;
+		disk_size_text(d->size, size, sizeof size);
+		snprintf(text, sizeof text, "%s %s (%s)", tr("home_whole_disk"), d->path, size);
+		if (strcmp(home, "other") == 0 && pg.home_disk == i && pg.home_whole)
+			sel = pg.home_count;
+		HOME(-1, i * 2 + 1, text);
+		snprintf(text, sizeof text, "%s %s", tr("home_free_disk"), d->path);
+		if (strcmp(home, "other") == 0 && pg.home_disk == i && !pg.home_whole)
+			sel = pg.home_count;
+		HOME(-1, i * 2, text);
+	}
+#undef HOME
+	WMSetPopUpButtonSelectedItem(pg.home, sel);
+	WMSetPopUpButtonEnabled(pg.home, disks_get(pg.disk) != NULL);
+}
+
+/* the system in disk, beside what it has or in all of it; /home as chosen */
+static void apply(int disk, int beside)
+{
+	const char *why;
 	int i;
 
-	(void)w;
+	why = disk_auto_home(disk, &pg.app->cfg, wmos_has_uefi(), beside, pg.home_disk, pg.home_whole);
+	if (!why && disks_root() == disk) {
+		pg.auto_disk = disk;
+		pg.auto_beside = beside;
+	} else if (!why) {
+		/* the system was in another disk: this one became its /home */
+		wmos_set(&pg.app->cfg, "home_layout", "other");
+		pg.home_disk = disk;
+		pg.home_whole = !beside;
+	}
 	done(why);
 	for (i = 0; !why && i < pg.count; i++)
-		if (strcmp(pg.seg[i].use, "/") == 0) {
+		if (strcmp(pg.seg[i].use, "/") == 0 || strcmp(pg.seg[i].use, "/home") == 0) {
 			pg.chosen = i;
 			show();
+			break;
 		}
+}
+
+static void preset_chosen(WMWidget *w, void *data)
+{
+	int i = WMGetPopUpButtonSelectedItem((WMPopUpButton *)w);
+
+	(void)data;
+	if (i == 1 || i == 2)
+		apply(pg.disk, i == 2);
+	else
+		show();
+}
+
+static void home_chosen(WMWidget *w, void *data)
+{
+	int i = WMGetPopUpButtonSelectedItem((WMPopUpButton *)w), layout, was = -1;
+	char value[8];
+
+	(void)data;
+	if (i < 0 || i >= pg.home_count)
+		return;
+	layout = pg.home_values[i][0];
+	if (strcmp(wmos_get(&pg.app->cfg, "home_layout"), "other") == 0)
+		was = pg.home_disk;
+	snprintf(value, sizeof value, "%d", layout);
+	wmos_set(&pg.app->cfg, "home_layout", layout < 0 ? "other" : layout ? value : "none");
+	pg.home_disk = layout < 0 ? pg.home_values[i][1] / 2 : -1;
+	pg.home_whole = layout < 0 && pg.home_values[i][1] % 2;
+	/* the /home put in another disk before is taken away from it */
+	if (was >= 0 && was != pg.home_disk && was != disks_root())
+		disk_restore(was);
+	/* the system put by a preset: made again so; else /home in the disk chosen now */
+	if (pg.auto_disk >= 0 && disks_root() == pg.auto_disk)
+		apply(pg.auto_disk, pg.auto_beside);
+	else if (layout < 0)
+		done(disk_home(pg.home_disk, &pg.app->cfg, pg.home_whole));
+	else
+		show();
 }
 
 static void use_chosen(WMWidget *w, void *data)
@@ -646,6 +759,14 @@ static void collect(WMOSApp *app)
 
 WMWidget *wmos_disk_widget(const char *key)
 {
+	if (strcmp(key, "device") == 0)
+		return (WMWidget *)pg.device;
+	if (strcmp(key, "preset") == 0)
+		return (WMWidget *)pg.preset;
+	if (strcmp(key, "home") == 0)
+		return (WMWidget *)pg.home;
+	if (strcmp(key, "use") == 0)
+		return (WMWidget *)pg.use;
 	return strcmp(key, "trim") == 0 ? (WMWidget *)pg.trim : strcmp(key, "btrfs_compress") == 0 ? (WMWidget *)pg.compress :
 		strcmp(key, "encrypt") == 0 ? (WMWidget *)pg.encrypt : strcmp(key, "luks_password") == 0 ? (WMWidget *)pg.luks :
 		strcmp(key, "luks_confirm") == 0 ? (WMWidget *)pg.luks_again : NULL;
@@ -707,14 +828,32 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 {
 	WMBox *line;
 
+	if (!pg.app) {
+		pg.auto_disk = pg.home_disk = -1;
+		/* "other" chose the disk with the most free space: now it is chosen here */
+		if (wmos_is(&app->cfg, "home_layout", "other"))
+			wmos_set(&app->cfg, "home_layout", "none");
+	}
 	pg.app = app;
 	line = WMCreateRowBox(box);
-	pg.whole = button(line, "pt_whole", do_auto, NULL);
-	pg.beside = button(line, "pt_beside", do_auto, app);
+	caption(line, "disk_device");
 	pg.device = WMCreatePopUpButton(line);
 	WMSetPopUpButtonAction(pg.device, device_chosen, NULL);
 	WMSetWidgetPreferredSize(pg.device, 120, 0);
 	WMAddBoxWidget(line, pg.device, True, True);
+	WMAddBoxWidget(box, line, False, True);
+
+	line = WMCreateRowBox(box);
+	caption(line, "pt_preset");
+	pg.preset = WMCreatePopUpButton(line);
+	WMSetPopUpButtonAction(pg.preset, preset_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.preset, 120, 0);
+	WMAddBoxWidget(line, pg.preset, True, True);
+	caption(line, "home_layout");
+	pg.home = WMCreatePopUpButton(line);
+	WMSetPopUpButtonAction(pg.home, home_chosen, NULL);
+	WMSetWidgetPreferredSize(pg.home, 120, 0);
+	WMAddBoxWidget(line, pg.home, True, True);
 	WMAddBoxWidget(box, line, False, True);
 
 	line = WMCreateRowBox(box);
@@ -822,6 +961,7 @@ void wmos_disk_close(WMOSApp *app)
 	pg.size = NULL;
 	pg.luks = pg.luks_again = NULL;
 	pg.trim = NULL;
+	pg.preset = pg.home = NULL;
 }
 
 const char *wmos_disk_check(WMOSApp *app)

@@ -151,5 +151,6 @@ make -C waymaker install PREFIX=/usr DESTDIR="$2"
 cp -r /src/installer installer; cd installer
 make clean; make -j"$(nproc)" LIBWINGS_INC=/b/waymaker/libwings/include LIBWINGS_LIB=/b/waymaker/libwings
 cp wmos-installer "$2/../wmos-installer.i686"
+cp wmos-probe "$2/../wmos-probe.i686"
 EOF
 }

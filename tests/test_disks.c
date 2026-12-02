@@ -139,6 +139,23 @@ int main(void)
 	says(disks_check(&cfg, 1), "", "two disks");
 	disks_undo();
 	check(disks_root() == 2 && find(3, "/home") < 0, "undone: the first disk as it was made");
+	/* /home in a disk chosen for it: all of it, then the system made again keeps it there */
+	disks_reset();
+	says(disk_auto(2, &cfg, 1, 0), "", "the system");
+	says(disk_home(3, &cfg, 1), "", "/home in all of another disk");
+	check(disks_root() == 2 && find(3, "/home") >= 0, "the system in one, /home in the one chosen");
+	wmos_set(&cfg, "home_layout", "other");
+	says(disk_auto_home(2, &cfg, 1, 0, 3, 1), "", "the system again, /home kept apart");
+	sane("/home in a disk chosen");
+	check(disks_root() == 2 && find(3, "/home") >= 0 && find(2, "/home") < 0, "still in the disk chosen");
+	says(disk_auto_home(2, &cfg, 1, 0, 2, 1), "pt_no_other", "/home not in the system's own disk");
+	says(disk_home(1, &cfg, 1), "pt_mounted", "/home does not erase a disk in use");
+	says(disk_restore(3), "", "the other disk as it was");
+	check(find(3, "/home") < 0 && disks_root() == 2, "its /home gone, the system kept");
+	wmos_set(&cfg, "home_layout", "none");
+	disks_reset();
+	says(disk_auto(2, &cfg, 1, 0), "", "the system once more");
+
 	/* made again by hand, beside the system in the other disk */
 	says(disk_new_table(3), "", "the second disk wiped");
 	check(disks_root() == 2, "wiping another disk keeps the system");

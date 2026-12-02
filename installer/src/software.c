@@ -159,7 +159,7 @@ static void listed(int status, char *out)
 
 static void synced(int status, char *out)
 {
-	const char *argv[] = { "bash", wmos_script("wmos-packages.sh"), "list", language, NULL };
+	const char *argv[] = { wmos_probe(), "programs", language, NULL };
 
 	if (status != 0) {
 		out[strcspn(out, "\n")] = '\0';

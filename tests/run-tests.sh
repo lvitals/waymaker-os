@@ -151,6 +151,9 @@ run self_contained bash -c '! grep -rnE "/home/[a-z]+/workspaces|(ROOT\}?|\.\.)/
 	--include="*" lib installer/src installer/scripts installer/Makefile target qemu profile waymaker-os.sh
 	! grep -nE "(grep|cp|-v).* /etc/pacman.d/mirrorlist" lib/mirrors.sh'
 
+# wmos-probe: the graphics cards, the network, the programs (no libwings)
+run build_probe make -s -C installer wmos-probe
+
 # vendor:device:driver, arch, choice -> packages
 gfx_is() {
 	local d n=0 c arch="$1" choice="$2" cards="$3" want="$4" got
@@ -160,7 +163,7 @@ gfx_is() {
 		echo 0x030000 >"$d/pci/$n/class"; echo "0x$v" >"$d/pci/$n/vendor"; echo "0x$i" >"$d/pci/$n/device"
 		ln -s "$d/drv/$drv" "$d/pci/$n/driver"
 	done
-	got="$(WMOS_ARCH="$arch" WMOS_PCI_DIR="$d/pci" bash installer/scripts/wmos-gfx.sh packages "$choice" linux-lts | paste -sd' ')" || got=refused
+	got="$(WMOS_ARCH="$arch" WMOS_PCI_DIR="$d/pci" installer/wmos-probe gfx packages "$choice" linux-lts | paste -sd' ')" || got=refused
 	rm -rf "$d"
 	[[ "$got" == "$want" ]] || { echo "$*: got '$got'" >&2; return 1; }
 }
@@ -229,18 +232,39 @@ packages_list() {
 	gzip -c tests/data/catalog.xml >"$d/swcatalog/xml/extra.xml.gz"; printf '[options]\n' >"$d/pacman.conf"
 	export WMOS_PACKAGES_DB="$d/db" WMOS_CATALOG="$d/swcatalog" WMOS_PACMAN_CONF="$d/pacman.conf" PATH="$d/bin:$PATH"
 	bash installer/scripts/wmos-packages.sh sync || r=1
-	bash installer/scripts/wmos-packages.sh list pt_BR >"$d/pt"; bash installer/scripts/wmos-packages.sh list en >"$d/en"
+	installer/wmos-probe programs pt_BR >"$d/pt"; installer/wmos-probe programs en >"$d/en"
 	cat "$d/pt" >&2
 	grep -qP '^app\tfirefox\tFirefox\tNavegador & mais\t.*/firefox.jxl\t Network WebBrowser $' "$d/pt" || r=2
 	grep -qP '^app\tfirefox\tFirefox\tWeb browser\t' "$d/en" || r=3
 	grep -qP '^app\tgimp\tGIMP\t' "$d/en" || r=4		# the shortest name of the package
 	grep -qP '^package\tlibgimp\t' "$d/en" && grep -qP '^group\tgnome\t' "$d/en" || r=5
 	! grep -q 'notinrepo' "$d/en" || r=6
+	# a component without a type, after a program: htop stays a package, not that program
+	grep -qP '^package\thtop\thtop\tProcess viewer\t' "$d/en" && ! grep -qP '^app\thtop\t' "$d/en" || r=9
+	# the name of the developer is not the program's
+	! grep -q 'Mozilla' "$d/en" || r=10
 	[[ "$(bash installer/scripts/wmos-packages.sh resolve gimp)" == $'42\t1048576' ]] || r=7
 	! bash installer/scripts/wmos-packages.sh resolve missing 2>"$d/err" && grep -qx 'target not found: missing' "$d/err" || r=8
 	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
 }
 run packages_list bash -c "$(declare -f packages_list); packages_list"
+
+# The repositories are reached through the first mirrors, one after the other.
+online_probe() {
+	local d r=0
+	d="$(mktemp -d)"; mkdir "$d/bin"
+	printf '#!/bin/sh\necho "$@" >>"%s/asked"\ncase "$*" in *good*) exit 0 ;; esac\nexit 22\n' "$d" >"$d/bin/curl"; chmod +x "$d/bin/curl"
+	printf '# a comment\nServer = https://slow/$repo/os/$arch\nServer=https://good/$repo/os/$arch\nServer = https://never\n' >"$d/list"
+	PATH="$d/bin:$PATH" WMOS_MIRRORLIST_FILE="$d/list" installer/wmos-probe online || r=1
+	[[ "$(wc -l <"$d/asked")" == 2 ]] || r=2				# the third is not asked
+	grep -q 'https://good/core/os/\(x86_64\|i686\)/core.db$' "$d/asked" || r=3
+	grep -q -- '--connect-timeout 4' "$d/asked" || r=4
+	printf 'Server = https://slow/x\n' >"$d/list"
+	! PATH="$d/bin:$PATH" WMOS_MIRRORLIST_FILE="$d/list" installer/wmos-probe online || r=5
+	! WMOS_MIRRORLIST_FILE="$d/none" installer/wmos-probe online || r=6
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run online_probe bash -c "$(declare -f online_probe); online_probe"
 
 run disks_script bash -n installer/scripts/wmos-disks.sh
 # What tools say never passes for a partition: the result has an output of its own, and is checked.

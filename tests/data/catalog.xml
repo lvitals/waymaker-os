@@ -3,6 +3,9 @@
 <component type="desktop-application">
   <id>firefox</id>
   <name>Firefox</name>
+  <developer id="mozilla">
+    <name>Mozilla Foundation</name>
+  </developer>
   <summary>Web browser</summary>
   <summary xml:lang="pt">Navegador</summary>
   <summary xml:lang="pt-BR">Navegador &amp; mais</summary>
@@ -27,6 +30,12 @@
   <categories>
     <category>Graphics</category>
   </categories>
+</component>
+<!-- a library: no type, and the package of no program -->
+<component>
+  <id>process-library</id>
+  <name>A library of processes</name>
+  <pkgname>htop</pkgname>
 </component>
 <component type="desktop-application">
   <id>other</id>

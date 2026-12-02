@@ -290,3 +290,7 @@ us_need_password=Digite uma senha ou deixe que seja escolhida no primeiro login.
 autologin=Entrar automaticamente
 autologin_nobody=Ninguém
 root_same=A mesma senha de
+pt_preset=Automático
+pt_preset_manual=Manual (como abaixo)
+home_whole_disk=/home em todo o
+home_free_disk=/home no espaço livre de

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include "sysdata.h"
+#include "gfx.h"
+
+#include <limits.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,35 +133,57 @@ const char *wmos_script(const char *name)
 	return "";
 }
 
+const char *wmos_probe(void)
+{
+	static char path[PATH_MAX + 16];
+	char self[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+	char *slash;
+
+	if (n > 0) {
+		self[n] = '\0';
+		slash = strrchr(self, '/');
+		if (slash) {
+			*slash = '\0';
+			snprintf(path, sizeof path, "%s/wmos-probe", self);
+			if (access(path, X_OK) == 0)
+				return path;
+		}
+	}
+	return "wmos-probe";
+}
+
 void wmos_list_gfx(WMOSOptions *o)
 {
-	char cmd[320];
+	GfxCard cards[GFX_CARDS];
+	GfxOption options[8];
+	int n = gfx_detect(cards, GFX_CARDS), count = gfx_options(cards, n, options, 8), i;
 
-	if (*wmos_script("wmos-gfx.sh")) {
-		snprintf(cmd, sizeof cmd, "bash '%s' options 2>/dev/null", wmos_script("wmos-gfx.sh"));
-		from_command(o, cmd);
-	}
+	for (i = 0; i < count; i++)
+		wmos_options_add(o, options[i].value, options[i].cards);
 	if (!o->count)
 		wmos_options_add(o, "auto", "");
 }
 
 void wmos_gfx_packages(const char *choice, const char *kernel, char *buf, size_t size)
 {
-	static const char letters[] = "abcdefghijklmnopqrstuvwxyz-";
-	WMOSOptions o;
-	char cmd[512];
-	size_t n = 0;
-	int i;
+	GfxCard cards[GFX_CARDS];
+	int n = gfx_detect(cards, GFX_CARDS);
+	const char *problem;
+	char list[512], *p;
 
 	buf[0] = '\0';
-	if (!*wmos_script("wmos-gfx.sh") || strspn(choice, letters) != strlen(choice) || strspn(kernel, letters) != strlen(kernel))
+	if (gfx_packages(cards, n, choice, kernel, list, sizeof list, &problem))
 		return;
-	memset(&o, 0, sizeof o);
-	snprintf(cmd, sizeof cmd, "bash '%s' packages %s %s 2>/dev/null", wmos_script("wmos-gfx.sh"), choice, kernel);
-	from_command(&o, cmd);
-	for (i = 0; i < o.count && n < size; i++)
-		n += (size_t)snprintf(buf + n, size - n, "%s%s", i ? ", " : "", o.items[i].value);
-	wmos_options_free(&o);
+	/* "mesa, vulkan-intel" */
+	for (p = list; *p && strlen(buf) + 3 < size; p++) {
+		size_t len = strlen(buf);
+
+		if (*p == ' ')
+			snprintf(buf + len, size - len, ", ");
+		else
+			buf[len] = *p, buf[len + 1] = '\0';
+	}
 }
 
 int wmos_has_uefi(void)

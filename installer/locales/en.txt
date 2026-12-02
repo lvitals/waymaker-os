@@ -290,3 +290,7 @@ us_need_password=Type a password, or let it be chosen at the first login.
 autologin=Log in by itself
 autologin_nobody=Nobody
 root_same=The password of
+pt_preset=Automatic
+pt_preset_manual=By hand (as below)
+home_whole_disk=/home on all of
+home_free_disk=/home in the free space of

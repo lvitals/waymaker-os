@@ -261,16 +261,19 @@ DISKS_SCRIPT="$SHARE/scripts/wmos-disks.sh"
 if [[ "$MODE" == plan ]]; then
 	why="$(bash "$DISKS_SCRIPT" check "$PLAN" 2>&1)" || die "Partitions: $why"
 fi
+# What the computer has (the graphics cards, the network): wmos-probe, beside the installer.
+PROBE="$SCRIPT_DIR/../wmos-probe"
+[[ -x "$PROBE" ]] || PROBE="$(command -v wmos-probe)" || die "wmos-probe is missing"
 # Asked before anything is erased: it refuses a driver that does not drive the card.
-GFX_SCRIPT="$SHARE/scripts/wmos-gfx.sh"
-[[ -r "$GFX_SCRIPT" ]] || GFX_SCRIPT="$SCRIPT_DIR/wmos-gfx.sh"
-log "Graphics: $(bash "$GFX_SCRIPT" detect | cut -f4 | tr '\n' ' ')"
-GFX_PACKAGES="$(bash "$GFX_SCRIPT" packages "$GFX" "$KERNEL")" || die "Graphics driver: $GFX cannot be used here"
+log "Graphics: $("$PROBE" gfx detect | cut -f4 | tr '\n' ' ')"
+GFX_PACKAGES="$("$PROBE" gfx packages "$GFX" "$KERNEL")" || die "Graphics driver: $GFX cannot be used here"
+DOWNLOAD_SCRIPT="$SHARE/scripts/wmos-download.sh"
+[[ -r "$DOWNLOAD_SCRIPT" ]] || DOWNLOAD_SCRIPT="$SCRIPT_DIR/wmos-download.sh"
 # shellcheck source=wmos-download.sh
-source "$(dirname "$GFX_SCRIPT")/wmos-download.sh"
+source "$DOWNLOAD_SCRIPT"
 # Nothing is erased without the Internet. A network may take a moment to come up.
 for ((i = 0; i < 12; i++)); do
-	if bash "$(dirname "$GFX_SCRIPT")/wmos-online.sh"; then break; fi
+	if "$PROBE" online; then break; fi
 	sleep 5
 done
 (( i < 12 )) || die "The package repositories cannot be reached: check the network"
@@ -288,7 +291,7 @@ if [[ "$ARCH" == x86_64 && "$MIRRORS" != keep ]]; then
 	fi
 elif [[ "$ARCH" == i686 && "$MIRRORS" != keep ]]; then
 	# Arch Linux 32 has no status feed for reflector: all its mirrors are timed from here.
-	if bash "$(dirname "$GFX_SCRIPT")/wmos-mirrors32.sh" >/tmp/mirrors32.new; then
+	if bash "$(dirname "$DOWNLOAD_SCRIPT")/wmos-mirrors32.sh" >/tmp/mirrors32.new; then
 		sed 's|$|/$arch/$repo|; s|^|Server = |' /tmp/mirrors32.new >/etc/pacman.d/mirrorlist
 		log "Fastest mirror: $(head -n1 /tmp/mirrors32.new)"
 	else
@@ -366,8 +369,8 @@ fi
 # All of them together, before anything is erased: one that does not exist, or that cannot
 # be with another, stops here and not in the middle of the installation.
 export WMOS_PACKAGES_DB=/run/wmos-install-db WMOS_PACMAN_CONF="$PACMAN_CONF"
-bash "$(dirname "$GFX_SCRIPT")/wmos-packages.sh" sync || die "The lists of packages could not be downloaded"
-TOTAL="$(bash "$(dirname "$GFX_SCRIPT")/wmos-packages.sh" resolve "${PKGS[@]}" 2>&1)" || die "Packages: $TOTAL"
+bash "$(dirname "$DOWNLOAD_SCRIPT")/wmos-packages.sh" sync || die "The lists of packages could not be downloaded"
+TOTAL="$(bash "$(dirname "$DOWNLOAD_SCRIPT")/wmos-packages.sh" resolve "${PKGS[@]}" 2>&1)" || die "Packages: $TOTAL"
 log "To install: ${TOTAL%%$'\t'*} packages"
 
 # --- partitions ---

@@ -20,11 +20,13 @@ void wmos_list_locales(WMOSOptions *o);
 void wmos_list_zone_regions(WMOSOptions *o);
 void wmos_list_zone_cities(WMOSOptions *o, const char *region);
 void wmos_list_disks(WMOSOptions *o);
-/* the graphics that work here, the label of each the cards found (wmos-gfx.sh) */
+/* the graphics that work here, the label of each the cards found (gfx.c) */
 void wmos_list_gfx(WMOSOptions *o);
 /* the packages of a choice, in one line */
 void wmos_gfx_packages(const char *choice, const char *kernel, char *buf, size_t size);
 const char *wmos_script(const char *name);
+/* wmos-probe: beside this program, or the one of the system */
+const char *wmos_probe(void);
 int wmos_has_uefi(void);
 int wmos_is_32bit(void);
 
