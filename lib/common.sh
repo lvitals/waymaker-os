@@ -19,9 +19,6 @@ WMOS_VENDOR_DIR="${WMOS_VENDOR_DIR:-$WMOS_ROOT/vendor}"
 WMOS_REPO_DIR="${WMOS_VENDOR_DIR}/repo"
 WMOS_WAYMAKER_SRC="${WMOS_VENDOR_DIR}/waymaker"
 
-# Arch Linux 32 mirror root (i686)
-WMOS_ARCH32_MIRROR="${WMOS_ARCH32_MIRROR:-https://mirror.archlinux32.org}"
-
 log()  { printf '[waymaker-os] %s\n' "$*"; }
 warn() { printf '[waymaker-os] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[waymaker-os] ERROR: %s\n' "$*" >&2; exit 1; }

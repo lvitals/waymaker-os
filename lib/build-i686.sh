@@ -22,37 +22,37 @@ write_pacman_conf_i686() {
 	} >"$1"
 }
 
-# Arch Linux 32 has no reflector status feed: time a real database download.
+# Every mirror of the official list, the fastest from where the build runs first; the
+# installer ranks them the same way, with the same script.
 rank_mirrors_i686() {
-	local list="$WMOS_WORK_DIR/mirrors-i686" m
+	local list="$WMOS_WORK_DIR/mirrors-i686"
 	# its mirrors come and go: a ranking is kept a few hours only
 	if [[ "${WMOS_REFRESH_MIRRORS:-0}" -eq 0 && -n "$(find "$list" -mmin "-${WMOS_MIRROR_TTL_I686:-360}" 2>/dev/null)" ]]; then
 		return
 	fi
 	log "Ranking Arch Linux 32 mirrors"
-	for m in "$WMOS_ARCH32_MIRROR" https://mirror.math.princeton.edu/pub/archlinux32 \
-		https://mirror.clarkson.edu/archlinux32 https://mirror.juniorjpdj.pl/archlinux32 \
-		https://de.mirror.archlinux32.org https://archlinux32.andreasbaumann.cc; do
-		printf '%s %s\n' "$(curl -sL -o /dev/null -m 10 -w '%{speed_download} %{http_code}' \
-			"$m/i686/extra/extra.db" || true)" "$m"
-	done | awk '$2 == 200' | sort -rn | awk '{print $3}' >"$list.tmp"
-	[[ -s "$list.tmp" ]] || die "No Arch Linux 32 mirror answered"
+	bash "$WMOS_ROOT/installer/scripts/wmos-mirrors32.sh" >"$list.tmp" || die "The Arch Linux 32 mirrors could not be ranked"
 	mv "$list.tmp" "$list"
 	log "Fastest Arch Linux 32 mirror: $(head -n1 "$list")"
 }
 
-# archlinux32's signing keys, populated in /etc/pacman.d/gnupg of the builder. The keyring
-# package itself is fetched over HTTPS from the distribution's own server.
+# archlinux32's signing keys, populated in /etc/pacman.d/gnupg of the builder: the keyring
+# package from the ranked mirrors, the fastest that has it.
 ensure_keyring_i686() {
-	local dir="$WMOS_WORK_DIR/keyring-i686" name
+	local dir="$WMOS_WORK_DIR/keyring-i686" name m
 	[[ -f "$dir/usr/share/pacman/keyrings/archlinux32.gpg" ]] && return
 	log "Fetching the Arch Linux 32 keyring"
 	mkdir -p "$dir"
-	name="$(curl -fsSL -m 120 "$WMOS_ARCH32_MIRROR/i686/core/" \
-		| grep -oE 'archlinux32-keyring-[0-9][^"<>]*\.pkg\.tar\.zst' | sort -uV | tail -n1)"
-	[[ -n "$name" ]] || die "Arch Linux 32 keyring not found"
-	curl -fsSL -m 300 -o "$dir/k.pkg.tar.zst" "$WMOS_ARCH32_MIRROR/i686/core/$name"
-	bsdtar -xf "$dir/k.pkg.tar.zst" -C "$dir" usr/share/pacman/keyrings
+	while read -r m; do
+		name="$(curl -fsSL -m 120 "$m/i686/core/" \
+			| grep -oE 'archlinux32-keyring-[0-9][^"<>]*\.pkg\.tar\.zst' | sort -uV | tail -n1)" || name=""
+		[[ -n "$name" ]] || continue
+		if curl -fsSL -m 300 -o "$dir/k.pkg.tar.zst" "$m/i686/core/$name" \
+			&& bsdtar -xf "$dir/k.pkg.tar.zst" -C "$dir" usr/share/pacman/keyrings; then
+			return
+		fi
+	done <"$WMOS_WORK_DIR/mirrors-i686"
+	die "No Arch Linux 32 mirror gave its keyring"
 }
 
 ensure_builder32_image() {

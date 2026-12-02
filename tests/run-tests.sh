@@ -62,6 +62,9 @@ run i18n_keys bash -c '
   done < installer/locales/en.txt
 '
 
+# No mirror is written in the code: they come from the official lists.
+run mirrors_not_fixed bash -c '! grep -rnE "WMOS_ARCH32_MIRROR\b|FALLBACK_MIRRORS|https://[a-z0-9.]*mirror[a-z0-9.-]*/" lib waymaker-os.sh installer/scripts'
+
 run no_root_required bash -c '! grep -rnE "need_root|re-run with sudo" lib waymaker-os.sh'
 run iso_backend_podman bash -c 'source lib/build-iso.sh; podman() { :; }; [[ $(WMOS_ISO_BACKEND=podman iso_backend) == podman ]]'
 run iso_backend_invalid bash -c 'source lib/build-iso.sh; ! (WMOS_ISO_BACKEND=bogus iso_backend)'
@@ -370,31 +373,52 @@ build_failure_stops() {
 }
 run build_failure_stops build_failure_stops
 
+# A curl for the ranking of Arch Linux 32: the official list, with $FAKE_LIST_all as body, and mirrors whose speed is in their name (fast., slow., dead.).
+fake_curl32() {
+	mkdir -p "$1"
+	cat >"$1/curl" <<'SH'
+#!/bin/bash
+for a; do url=$a; done
+case "$url" in
+	*mirrorlist*) c=${url#*country=}; c=${c%%&*}; v=FAKE_LIST_$c; [[ -n "${!v:-}" ]] || exit 22; printf '%b' "${!v}" ;;
+	*fast.*) echo "900000 200" ;;
+	*slow.*) echo "1000 200" ;;
+	*) echo "0 000" ;;
+esac
+SH
+	chmod +x "$1/curl"
+}
+
 # The ranking of Arch Linux 32 is kept 6 hours.
 mirrors32_ttl() {
 	local d
 	d="$(mktemp -d)"
 	(
 		export WMOS_WORK_DIR="$d"; source lib/build-iso.sh
-		curl() { echo "1000 200"; }
+		fake_curl32 "$d/bin"; export PATH="$d/bin:$PATH" FAKE_LIST_all='#Server = https://fast.m.org/$arch/$repo\n'
 		echo old >"$d/mirrors-i686"
 		touch -d '5 hours ago' "$d/mirrors-i686"; rank_mirrors_i686 >/dev/null; [[ "$(cat "$d/mirrors-i686")" == old ]] || exit 1
-		touch -d '7 hours ago' "$d/mirrors-i686"; rank_mirrors_i686 >/dev/null; [[ "$(cat "$d/mirrors-i686")" != old ]] || exit 2
+		touch -d '7 hours ago' "$d/mirrors-i686"; rank_mirrors_i686 >/dev/null; [[ "$(cat "$d/mirrors-i686")" == https://fast.m.org ]] || exit 2
 	); local r=$?; rm -rf "$d"; return $r
 }
 run mirrors32_ttl mirrors32_ttl
-# Every mirror of the official list is ranked; the known ones when it cannot be read.
-mirrors32_list() {
+# Every HTTPS mirror of the official list and only them, fastest first; a failure when the
+# list cannot be read.
+mirrors32_rank() {
+	local d r=0 s=installer/scripts/wmos-mirrors32.sh
+	d="$(mktemp -d)"; fake_curl32 "$d"
 	(
-		source lib/build-iso.sh
-		curl() { [[ "$*" == *mirrorlist* ]] || return 1
-			printf '## Brazil\n#Server = https://mirror.ufscar.br/archlinux32/$arch/$repo\n#Server = http://x.org/a/$arch/$repo\n'; }
-		[[ "$(arch32_mirrors | tr '\n' ' ')" == "https://mirror.ufscar.br/archlinux32 $WMOS_ARCH32_MIRROR " ]] || exit 1
-		curl() { return 22; }
-		[[ "$(arch32_mirrors 2>/dev/null | wc -l)" == "${#WMOS_ARCH32_FALLBACK_MIRRORS[@]}" ]] || exit 2
-	)
+		export PATH="$d:$PATH"
+		export FAKE_LIST_all='## Russia\n#Server = https://slow.yandex.ru/archlinux32/$arch/$repo\n#Server = https://dead.x.org/$arch/$repo\n## Brazil\n#Server = https://fast.ufscar.br/archlinux32/$arch/$repo\n#Server = http://fast.plain.org/$arch/$repo\n'
+		[[ "$(bash $s | tr '\n' ' ')" == "https://fast.ufscar.br/archlinux32 https://slow.yandex.ru/archlinux32 " ]] || exit 1
+		export FAKE_LIST_all='## nothing\n'; ! bash $s 2>/dev/null || exit 2
+		unset FAKE_LIST_all; ! bash $s 2>/dev/null || exit 3
+	) || r=$?
+	rm -rf "$d"; return $r
 }
-run mirrors32_list mirrors32_list
+run mirrors32_rank mirrors32_rank
+# The installer ranks the mirrors of Arch Linux 32 with the same script.
+run install_ranks_i686 bash -c 'grep -q "wmos-mirrors32.sh\" >" installer/scripts/wmos-install.sh && grep -q "wmos-mirrors32.sh\"" lib/build-i686.sh'
 # A mirror that crawls while the databases come is left too.
 download_db_stall() {
 	local d r=0

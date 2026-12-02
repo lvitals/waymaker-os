@@ -39,8 +39,9 @@ Before downloading, mirrors are ranked by speed with `reflector` (or `rankmirror
 from the host or the builder container. The ranking is reused for 24h;
 `--refresh-mirrors` redoes it and `WMOS_MIRROR_COUNTRY` picks the country.
 
-i686 images use [Arch Linux 32](https://archlinux32.org/) mirrors. They are currently
-blocked: Waymaker needs wlroots 0.20 and Arch Linux 32 only packages 0.16.
+i686 images use [Arch Linux 32](https://archlinux32.org/) mirrors: every mirror of its
+official list is timed and the fastest from where the build runs comes first. The ranking
+is reused for 6h. Packages Arch Linux 32 lacks or has too old are built in `target/i686`.
 
 ## Quick start
 

@@ -286,6 +286,14 @@ if [[ "$ARCH" == x86_64 && "$MIRRORS" != keep ]]; then
 	else
 		log "Mirrors could not be ranked; using those of the medium"
 	fi
+elif [[ "$ARCH" == i686 && "$MIRRORS" != keep ]]; then
+	# Arch Linux 32 has no status feed for reflector: all its mirrors are timed from here.
+	if bash "$(dirname "$GFX_SCRIPT")/wmos-mirrors32.sh" >/tmp/mirrors32.new; then
+		sed 's|$|/$arch/$repo|; s|^|Server = |' /tmp/mirrors32.new >/etc/pacman.d/mirrorlist
+		log "Fastest mirror: $(head -n1 /tmp/mirrors32.new)"
+	else
+		log "Mirrors could not be ranked; using those of the medium"
+	fi
 fi
 
 # --- packages ---
