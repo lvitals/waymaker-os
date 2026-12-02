@@ -3,7 +3,7 @@
 
 WMOS_BUILDER32_IMAGE="${WMOS_BUILDER32_IMAGE:-localhost/waymaker-os-builder32}"
 # Packages Arch Linux 32 lacks or has too old, in build order.
-WMOS_I686_PACKAGES=(libdisplay-info wlroots0.20)
+WMOS_I686_PACKAGES=(libdisplay-info libsodium wlroots0.20)
 
 # pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo.
 write_pacman_conf_i686() {
@@ -83,7 +83,7 @@ run_i686() {
 		"$WMOS_BUILDER32_IMAGE" setarch i686 bash -euo pipefail "$@"
 }
 
-# libdisplay-info and wlroots 0.20, kept in the local repo until their PKGBUILD changes.
+# libdisplay-info, libsodium and wlroots 0.20, kept in the local repo until their PKGBUILD changes.
 build_i686_dependencies() {
 	local pkg repo="$WMOS_REPO_DIR/i686" stamp
 	mkdir -p "$repo"
@@ -114,7 +114,7 @@ EOF
 # Waymaker and the installer, compiled as 32-bit. $1: pkgver, $2: package root.
 build_waymaker_i686() {
 	run_i686 -s -- "$1" "$2" "$WMOS_WAYMAKER_SRC" "$WMOS_REPO_DIR/i686" <<'EOF'
-for dep in "$4"/{libdisplay-info,wlroots0.20}-*.pkg.tar.zst; do
+for dep in "$4"/{libdisplay-info,libsodium,wlroots0.20}-*.pkg.tar.zst; do
 	pacman -U --arch i686 --noconfirm --overwrite '*' "$dep" >/dev/null
 done
 # Out of tree: the checkout holds the 64-bit objects.

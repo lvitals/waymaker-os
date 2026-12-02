@@ -120,7 +120,8 @@ run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_che
 	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
 run faces grep -q '"/usr/share/WPrefs/faces"' installer/src/faces.c
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
-run i686_pkgbuilds bash -c 'bash -n target/i686/wlroots0.20/PKGBUILD && bash -n target/i686/libdisplay-info/PKGBUILD'
+run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium; do bash -n target/i686/$p/PKGBUILD || exit 1; done
+	source lib/build-i686.sh; [[ " ${WMOS_I686_PACKAGES[*]} " == *" libsodium "* ]]'
 
 # The paths compiled in must be those of the package (WPrefs finds its icons by them).
 run build_prefix bash -c 'for f in lib/build-waymaker.sh lib/build-i686.sh target/PKGBUILD.waymaker-git; do
@@ -336,6 +337,21 @@ deploy_flow() {
 	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
 }
 run deploy_flow deploy_flow
+
+# A build that fails stops the build, also when the caller tests it with "||" (errexit off).
+build_failure_stops() {
+	(
+		source lib/build-waymaker.sh
+		export WMOS_REPO_DIR="$(mktemp -d)"; trap 'rm -rf "$WMOS_REPO_DIR"' EXIT
+		build_waymaker_i686() { return 2; }
+		uname() { echo x86_64; }
+		# errexit off, as under "||": only the build itself may stop
+		{ build_waymaker_package_destdir i686 1 waymaker-git "$WMOS_REPO_DIR" || true; } 2>/dev/null
+		echo went on
+	) | grep -q "went on" && return 1
+	! grep -qE 'build_(iso|img)_for_arch "\$a" \|\|' lib/deploy.sh
+}
+run build_failure_stops build_failure_stops
 
 # A QEMU left behind would keep the build lock: stopping the script stops it.
 run qemu_not_orphan bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT

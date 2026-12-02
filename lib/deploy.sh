@@ -109,9 +109,10 @@ deploy() {
 	export WMOS_VERSION
 	log "Deploying $WMOS_VERSION from $(git_root rev-parse --short "$commit")"
 	"$WMOS_ROOT/tests/run-tests.sh" >&2 || die "The tests failed: nothing is deployed"
+	# not "build ... || return": that turns errexit off inside the whole build
 	for a in x86_64 i686; do
-		build_iso_for_arch "$a" || return 1
-		build_img_for_arch "$a" || return 1
+		build_iso_for_arch "$a"
+		build_img_for_arch "$a"
 	done
 	(cd "$WMOS_OUT_DIR" && sha256sum "waymaker-os-$WMOS_VERSION-"*.{iso,img}) \
 		>"$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-SHA256SUMS"

@@ -1,0 +1,33 @@
+# Arch Linux 32 ships 1.0.18; Waymaker's keyring (wmsecrets) needs >= 1.0.19 (HKDF).
+# The same version and the same sources as Arch Linux x86_64: the commit of the signed tag.
+pkgname=libsodium
+pkgver=1.0.22
+pkgrel=1.1
+pkgdesc="P(ortable|ackageable) NaCl-based crypto library (Waymaker OS, i686)"
+arch=('i686')
+url="https://github.com/jedisct1/libsodium"
+license=('ISC')
+depends=('glibc')
+makedepends=('git')
+provides=('libsodium.so')
+options=('!debug')
+# the tag 1.0.22-RELEASE
+source=("$pkgname::git+$url.git#commit=77e1ce5d6dee871c49ef211222ba18ef0c486bda")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname"
+  ./configure --prefix=/usr
+  make
+}
+
+check() {
+  cd "$pkgname"
+  make check
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" install
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

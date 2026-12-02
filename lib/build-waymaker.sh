@@ -104,7 +104,7 @@ build_waymaker_package_destdir() {
 	destdir="$buildroot/pkg"
 	mkdir -p "$destdir"
 	if [[ "$arch" == i686 && "$(uname -m)" != i686 ]]; then
-		build_waymaker_i686 "$pkgver" "$destdir" >&2
+		build_waymaker_i686 "$pkgver" "$destdir" >&2 || die "Waymaker could not be built for $arch"
 	else (
 		cd "$WMOS_WAYMAKER_SRC"
 		make clean || true
@@ -113,6 +113,7 @@ build_waymaker_package_destdir() {
 		make install PREFIX=/usr DESTDIR="$destdir"
 	) >&2 || return 1
 	fi
+	[[ -x "$destdir/usr/bin/waymaker" ]] || die "Waymaker was not built for $arch: nothing was installed in $destdir"
 	merge_sbin "$destdir"
 	cat >"$destdir/.PKGINFO" <<EOF
 pkgname = $pkgname
