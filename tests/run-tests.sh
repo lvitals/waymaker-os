@@ -88,7 +88,7 @@ run build_lock bash -c '
 # The backend refuses what would break an install before touching a disk.
 cfg_check() { printf '%s' "$1" >/tmp/wmos-cfg-check.json; installer/scripts/wmos-install.sh --check --config /tmp/wmos-cfg-check.json; }
 export -f cfg_check
-export U='"users":[{"login":"ana","name":"Ana Maria","face":"star","admin":true,"password":"abcd"}]'
+export U='"users":[{"login":"ana","name":"Ana Maria","face":"astronaut","admin":true,"password":"abcd"}]'
 run config_ok bash -c 'cfg_check "{$U}"'
 run config_no_users bash -c '! cfg_check "{}" && ! cfg_check "{\"users\":[]}" && ! cfg_check "{\"users\":\"ana\"}"'
 run config_bad_value bash -c '! cfg_check "{$U,\"filesystem\":\"ntfs; rm\"}"'
@@ -118,7 +118,7 @@ run users_later bash -c 'cfg_check "{\"users\":[{\"login\":\"ana\",\"admin\":tru
 run users_later_root bash -c '! cfg_check "{\"root_mode\":\"same\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
 run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_check "{\"autologin\":\"bia\",$U}"
 	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
-run faces bash -c 'n=0; for f in installer/data/faces/*.svg; do python3 -c "import sys, xml.dom.minidom as m; m.parse(sys.argv[1])" "$f" || exit 1; n=$((n+1)); [[ "$(basename "$f" .svg)" =~ ^[a-z]+$ ]] || exit 1; done; [[ $n -ge 12 ]]'
+run faces grep -q '"/usr/share/WPrefs/faces"' installer/src/faces.c
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
 run i686_pkgbuilds bash -c 'bash -n target/i686/wlroots0.20/PKGBUILD && bash -n target/i686/libdisplay-info/PKGBUILD'
 
@@ -379,8 +379,8 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 		export WMOS_DISKS_SCAN="$PWD/tests/data/disks.tsv" TEST_ONLINE_FILE="$d/online" WMOS_MIRRORLIST_FILE="$d/mirrorlist"
 		export PATH="$d/bin:$PATH"; WMOS_FAKE_DISKS="$d/disks" WMOS_INSTALL_SCRIPT="$d/i" timeout 60 installer/test_ui >&2 || exit 1
 		sleep 1; [[ ! -e "$d/rebooted" ]]'
-	run face_png bash -c 'f="$(mktemp)"; installer/wmos-installer --face star "$f" && [[ "$(head -c 4 "$f" | tail -c 3)" == PNG ]] || exit 1
-		! installer/wmos-installer --face ../star "$f" && ! installer/wmos-installer --face nothing "$f"; r=$?; rm -f "$f"; exit $r'
+	run face_png bash -c 'f="$(mktemp)"; installer/wmos-installer --face astronaut "$f" && [[ "$(head -c 4 "$f" | tail -c 3)" == PNG ]] || exit 1
+		! installer/wmos-installer --face ../astronaut "$f" && ! installer/wmos-installer --face nothing "$f"; r=$?; rm -f "$f"; exit $r'
 	run list_langs installer/wmos-installer --list-langs
 	run load_config bash -c 'installer/wmos-installer --load-config /tmp/wmos-cfg.json --dump-config /tmp/wmos-cfg2.json >/dev/null'
 else

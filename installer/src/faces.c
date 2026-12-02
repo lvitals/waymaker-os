@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const dirs[] = { "/usr/share/waymaker-os/faces", "installer/data/faces", "data/faces", NULL };
+/* Waymaker's own, those WPrefs offers (its package has them); the second one: its sources, fetched
+ * by the build, for the tests */
+static const char *const dirs[] = { "/usr/share/WPrefs/faces", "vendor/waymaker/apps/WPrefs/faces", NULL };
 
 static int by_value(const void *a, const void *b)
 {

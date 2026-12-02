@@ -153,6 +153,8 @@ check_package_prefix() {
 			die "$pkg installs files in /usr/local"
 		fi
 		case "$pkg" in *waymaker-git*) ;; *) continue ;; esac
+		# the pictures of people the installer offers are WPrefs'
+		grep -qE '^(\./)?usr/share/WPrefs/faces/[a-z]+\.svg$' <<<"$list" || die "$pkg has no pictures of people"
 		# The programs keep the paths of their data: WPrefs finds its icons by them.
 		for f in WPrefs wdm; do
 			bsdtar -xOf "$pkg" "usr/bin/$f" >"$tmp/bin" || die "$pkg has no $f"

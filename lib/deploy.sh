@@ -33,7 +33,8 @@ deploy_check_tree() {
 	local head main
 	need_cmd git
 	git_root rev-parse --git-dir >/dev/null 2>&1 || die "$WMOS_ROOT is not a git repository"
-	git_root fetch -q --tags "$WMOS_DEPLOY_REMOTE" "$WMOS_DEPLOY_BRANCH" || die "Cannot fetch $WMOS_DEPLOY_REMOTE"
+	git_root fetch -q --tags "$WMOS_DEPLOY_REMOTE" "$WMOS_DEPLOY_BRANCH" \
+		|| die "Cannot fetch $WMOS_DEPLOY_REMOTE: is the active account of gh (gh auth status) one that can read it? gh auth switch"
 	main="$(git_root rev-parse "$WMOS_DEPLOY_REMOTE/$WMOS_DEPLOY_BRANCH")"
 	head="$(git_root rev-parse HEAD)"
 	[[ "$head" == "$main" ]] \
@@ -89,7 +90,7 @@ deploy_check_gh() {
 	local who can
 	need_cmd gh
 	who="$(cd "$WMOS_ROOT" && gh api user -q .login 2>/dev/null)" \
-		|| die "gh cannot reach GitHub with its active account: run gh auth login (or gh auth switch)"
+		|| die "The active account of gh ($(gh auth status --active 2>&1 | sed -n 's/.*account \([^ ]*\).*/\1/p' | head -n1)) cannot reach GitHub (expired token?): gh auth switch to another, or gh auth login"
 	can="$(cd "$WMOS_ROOT" && gh repo view --json viewerPermission -q .viewerPermission 2>/dev/null)" || can=""
 	[[ "$can" =~ ^(ADMIN|MAINTAIN|WRITE)$ ]] \
 		|| die "The account $who of gh cannot publish releases in this repository (${can:-no access}): gh auth switch"
@@ -98,10 +99,10 @@ deploy_check_gh() {
 
 deploy() {
 	local commit a
+	# the account first: git reaches GitHub through it too
+	deploy_check_gh || return 1
 	commit="$(deploy_needed)" || return 1
 	[[ -n "$commit" ]] || return 0
-	need_cmd gh
-	deploy_check_gh || return 1
 	# the version is that of the tag, unless one was given
 	[[ "${WMOS_VERSION_GIVEN:-0}" -eq 1 ]] || WMOS_VERSION="$(deploy_version)" || return 1
 	if git_root rev-parse -q --verify "refs/tags/$WMOS_VERSION" >/dev/null; then die "The tag $WMOS_VERSION exists already"; fi

@@ -1,5 +1,0 @@
-<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'>
-<defs><linearGradient id='b' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#d7f0ff'/><stop offset='1' stop-color='#9ad0f0'/></linearGradient></defs>
-<rect width='96' height='96' fill='url(#b)'/>
-<path d='M48 8C68 8 78 24 76 40C74 52 62 62 56 68H40C34 62 22 52 20 40C18 24 28 8 48 8Z' fill='#ef476f'/><path d='M48 8C56 14 60 28 58 44C57 56 54 64 53 68H43C42 64 39 56 38 44C36 28 40 14 48 8Z' fill='#ffd166'/><path d='M42 70L43 78M54 70L53 78' stroke='#7a4a24' stroke-width='2'/><rect x='40' y='77' width='16' height='11' rx='2' fill='#9a6233'/>
-</svg>

@@ -1,4 +1,4 @@
-/* The pictures of people the installer has.
+/* The pictures of people: Waymaker's, as WPrefs › Users offers them.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef WMOS_FACES_H
 #define WMOS_FACES_H

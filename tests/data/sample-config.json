@@ -21,7 +21,7 @@
     {
       "login": "user",
       "name": "User",
-      "face": "star",
+      "face": "astronaut",
       "admin": true,
       "password": "waymaker"
     }

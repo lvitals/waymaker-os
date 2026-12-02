@@ -112,10 +112,9 @@ EOF
 		"$profile/airootfs/usr/share/applications/waymaker-os-installer.desktop"
 	install -Dm755 "$WMOS_ROOT/installer/scripts/wmos-install.sh" \
 		"$profile/airootfs/usr/bin/wmos-install"
-	mkdir -p "$profile/airootfs/usr/share/waymaker-os"/{scripts,locales,target,repo,faces}
+	mkdir -p "$profile/airootfs/usr/share/waymaker-os"/{scripts,locales,target,repo}
 	cp -a "$WMOS_ROOT/installer/scripts/." "$profile/airootfs/usr/share/waymaker-os/scripts/"
 	cp -a "$WMOS_ROOT/installer/locales/." "$profile/airootfs/usr/share/waymaker-os/locales/"
-	cp -a "$WMOS_ROOT/installer/data/faces/." "$profile/airootfs/usr/share/waymaker-os/faces/"
 	cp -a "$WMOS_ROOT/target/." "$profile/airootfs/usr/share/waymaker-os/target/"
 
 	# Ship the local Waymaker package repo inside the live image
