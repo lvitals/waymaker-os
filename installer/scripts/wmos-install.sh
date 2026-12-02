@@ -558,9 +558,12 @@ if [[ "$SWAP_DISK" != 0 ]]; then
 fi
 
 # pacman of the installed system
+# before [core]: pacman takes a package from the first repository that has it, and ours
+# replace those of the distribution (fontconfig, lua... on i686)
 if ! grep -q '^\[waymaker-local\]' "$TARGET/etc/pacman.conf"; then
-	printf '\n[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://%s/repo/%s\n' "$SHARE" "$ARCH" \
-		>>"$TARGET/etc/pacman.conf"
+	sed -i "0,/^\[core\]/s||[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://$SHARE/repo/$ARCH\n\n[core]|" \
+		"$TARGET/etc/pacman.conf"
+	grep -q '^\[waymaker-local\]' "$TARGET/etc/pacman.conf" || die "Cannot add waymaker-local to the pacman.conf of the system"
 fi
 sed -i "s/^#\?ParallelDownloads.*/ParallelDownloads = $PARALLEL/" "$TARGET/etc/pacman.conf"
 if [[ "$ARCH" == i686 ]]; then

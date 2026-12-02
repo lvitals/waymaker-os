@@ -1,0 +1,66 @@
+# Arch Linux 32 ships fontconfig 2.14.1 (2022) with pango 1.58, which needs 2.17 or later
+# (FcConfigSetDefaultSubstitute): every GTK program, Firefox among them, fails to start.
+# The same version, sources and patch as Arch Linux x86_64. fontconfig needs meson 1.11 and
+# Arch Linux 32 has 1.4: meson, pure Python, runs from its own sources, only to build.
+pkgname=fontconfig
+pkgver=2.18.4
+pkgrel=1.1
+epoch=2
+pkgdesc="Library for configuring and customizing font access (Waymaker OS, i686)"
+url=https://www.freedesktop.org/wiki/Software/fontconfig/
+arch=('i686')
+license=('HPND AND Unicode-DFS-2016')
+depends=('bash' 'expat' 'freetype2' 'glibc')
+makedepends=('git' 'gperf' 'python' 'util-linux')
+# the names Arch Linux 32 gives: the others depend on them
+provides=('fontconfig-docs' 'libfontconfig.so=1-32')
+conflicts=('fontconfig-docs')
+replaces=('fontconfig-docs<2:2.13.93-1')
+backup=('etc/fonts/fonts.conf')
+install=fontconfig.install
+options=('!debug')
+# the tags 2.18.4 and meson 1.12.1
+source=("fontconfig::git+https://gitlab.freedesktop.org/fontconfig/fontconfig.git#commit=fbe1d59967aabb7b05e785c7a86704a1ece8fa6f"
+        "meson::git+https://github.com/mesonbuild/meson.git#commit=70598bb7825f0f804fb31ec2795de5e79e7692a0"
+        40-fontconfig-config.hook
+        40-fontconfig-config.script
+        fontconfig.hook)
+sha256sums=('SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd fontconfig
+  # as Arch Linux x86_64: https://gitlab.freedesktop.org/fontconfig/fontconfig/-/merge_requests/565
+  git -c user.name=b -c user.email=b@b cherry-pick -n e3d7208f456a67367ff6c675e28fd826284353cf
+}
+
+build() {
+  # arch-meson's directories; no documentation (Arch Linux 32 lacks its tools)
+  python "$srcdir/meson/meson.py" setup fontconfig build \
+    --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libexecdir=lib --sbindir=bin \
+    --buildtype=plain --wrap-mode=nodownload -D b_pie=true \
+    -D doc=disabled -D tests-external-fonts=disabled -D tests-bwrap=disabled \
+    -D bitmap-conf=noinstall -D default-sub-pixel-rendering=noinstall -D xml-backend=expat
+  python "$srcdir/meson/meson.py" compile -C build
+}
+
+check() {
+  # test_crbug1004254 starts 3000 threads at once: with the default 8 MiB stacks they do
+  # not fit in the 4 GiB of a 32-bit process. Smaller stacks for the tests, the same tests.
+  python "$srcdir/meson/meson.py" test -C build --print-errorlogs --wrapper 'prlimit --stack=524288 --'
+}
+
+package() {
+  python "$srcdir/meson/meson.py" install -C build --destdir "$pkgdir"
+
+  # Handle conf.d using the hook to avoid overwriting the symlinks on upgrade
+  mkdir -p "$pkgdir/usr/share/fontconfig/conf.default"
+  for _f in "$pkgdir"/etc/fonts/conf.d/*.conf; do
+    ln -sr "$pkgdir"/usr/share/fontconfig/conf.{avail,default}/"${_f##*/}"
+    rm "$_f"
+  done
+
+  install -Dm644 *.hook -t "$pkgdir/usr/share/libalpm/hooks"
+  install -D 40-fontconfig-config.script "$pkgdir/usr/share/libalpm/scripts/40-fontconfig-config"
+  install -Dm644 fontconfig/COPYING -t "$pkgdir/usr/share/licenses/$pkgname"
+}

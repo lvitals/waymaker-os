@@ -133,7 +133,7 @@ run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_che
 	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
 run faces grep -q '"/usr/share/WPrefs/faces"' installer/src/faces.c
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
-run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium zeromq lua; do bash -n target/i686/$p/PKGBUILD || exit 1; done
+run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium zeromq fontconfig lua; do bash -n target/i686/$p/PKGBUILD || exit 1; done
 	source lib/build-i686.sh; [[ " ${WMOS_I686_PACKAGES[*]} " == *" libsodium "* ]]'
 
 # The paths compiled in must be those of the package (WPrefs finds its icons by them).
@@ -418,6 +418,11 @@ mirrors32_rank() {
 }
 run mirrors32_rank mirrors32_rank
 # The installer ranks the mirrors of Arch Linux 32 with the same script.
+# pango of Arch Linux 32 needs fontconfig 2.17 or later; its own is 2.14.
+run i686_fontconfig bash -c 'source <(grep -E "^(pkgver|epoch|provides)=" target/i686/fontconfig/PKGBUILD)
+  [[ $(printf "%s\n" 2.17 "$pkgver" | sort -V | head -n1) == 2.17 && $epoch == 2 && " ${provides[*]} " == *" libfontconfig.so=1-32 "* ]]'
+# The installed system takes our packages first: waymaker-local comes before [core].
+run target_local_repo_first grep -qF '0,/^\[core\]/s||[waymaker-local]' installer/scripts/wmos-install.sh
 run install_ranks_i686 bash -c 'grep -q "wmos-mirrors32.sh\" >" installer/scripts/wmos-install.sh && grep -q "wmos-mirrors32.sh\"" lib/build-i686.sh'
 # A mirror that crawls while the databases come is left too.
 download_db_stall() {

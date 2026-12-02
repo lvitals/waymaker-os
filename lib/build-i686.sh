@@ -4,11 +4,13 @@
 WMOS_BUILDER32_IMAGE="${WMOS_BUILDER32_IMAGE:-localhost/waymaker-os-builder32}"
 # Packages Arch Linux 32 lacks or has too old, in build order.
 # lua last: an empty package that pulls lua54, not wanted where the others are built
-WMOS_I686_PACKAGES=(libdisplay-info libsodium zeromq wlroots0.20 lua)
+WMOS_I686_PACKAGES=(libdisplay-info libsodium zeromq fontconfig wlroots0.20 lua)
 
-# pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo.
+# pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo. The mirrors are
+# in $WMOS_WORK_DIR/mirrorlist-i686, a file the downloader reorders when one is slow.
 write_pacman_conf_i686() {
 	local repo
+	sed 's/^/Server = /; s|$|/$arch/$repo|' "$WMOS_WORK_DIR/mirrors-i686" >"$WMOS_WORK_DIR/mirrorlist-i686"
 	{
 		printf '[options]\nHoldPkg = pacman glibc\nArchitecture = i686\nParallelDownloads = 8\n'
 		printf 'SigLevel = Required DatabaseOptional\nLocalFileSigLevel = Optional\n'
@@ -16,8 +18,7 @@ write_pacman_conf_i686() {
 			printf '[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://%s/i686\n' "$WMOS_REPO_DIR"
 		fi
 		for repo in core extra community; do
-			printf '[%s]\n' "$repo"
-			sed 's/^/Server = /; s|$|/$arch/$repo|' "$WMOS_WORK_DIR/mirrors-i686"
+			printf '[%s]\nInclude = %s\n' "$repo" "$WMOS_WORK_DIR/mirrorlist-i686"
 		done
 	} >"$1"
 }
@@ -85,24 +86,40 @@ run_i686() {
 		"$WMOS_BUILDER32_IMAGE" setarch i686 bash -euo pipefail "$@"
 }
 
-# libdisplay-info, libsodium and wlroots 0.20, kept in the local repo until their PKGBUILD changes.
+# The packages of WMOS_I686_PACKAGES, kept in the local repo until their PKGBUILD changes.
 build_i686_dependencies() {
 	local pkg repo="$WMOS_REPO_DIR/i686" stamp
 	mkdir -p "$repo"
 	ensure_builder32_image
+	rank_mirrors_i686
+	write_pacman_conf_i686 "$WMOS_WORK_DIR/pacman-i686-build.conf" local
 	for pkg in "${WMOS_I686_PACKAGES[@]}"; do
 		stamp="$repo/.$pkg.$(sha256sum "$WMOS_ROOT/target/i686/$pkg/PKGBUILD" | cut -c1-16)"
 		[[ -e "$stamp" ]] && continue
 		log "Building $pkg for i686"
 		rm -f "$repo/$pkg"-*.pkg.tar.* "$repo/.$pkg."*
 		# makepkg refuses root: use an unprivileged user inside the container.
-		run_i686 -s -- "$pkg" "$repo" <<'EOF'
+		run_i686 -s -- "$pkg" "$repo" "$WMOS_WORK_DIR/pacman-i686-build.conf" "$WMOS_WORK_DIR/mirrorlist-i686" <<'EOF'
 useradd -m build
 for dep in "$2"/*.pkg.tar.zst; do
 	[[ -e "$dep" ]] || continue
 	case "$dep" in *waymaker-git*) continue ;; esac
 	pacman -U --arch i686 --noconfirm --overwrite '*' "$dep" >/dev/null
 done
+# what the PKGBUILD needs and the builder lacks, as makepkg -s would; fetched by the
+# installer's downloader, which leaves a mirror that crawls
+mapfile -t need < <(cd "/src/target/i686/$1" && bash -c 'source PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}"' | sed 's/[<>=].*//')
+# pacstrap -G left the builder without a keyring: the repository's packages are checked with it
+if [[ ! -d /etc/pacman.d/gnupg ]]; then
+	pacman-key --init >/dev/null 2>&1
+	pacman-key --populate archlinux32 >/dev/null 2>&1
+fi
+log() { printf '[waymaker-os]   %s\n' "$*"; }
+progress() { :; }
+export WMOS_MIRRORLIST_FILE="$4"
+source /src/installer/scripts/wmos-download.sh
+download_packages / "$3" "${need[@]}"
+pacman -S --config "$3" --noconfirm --needed --asdeps "${need[@]}" >/dev/null
 cp -r "/src/target/i686/$1" /home/build/pkg
 chown -R build /home/build/pkg
 cd /home/build/pkg
@@ -111,6 +128,12 @@ cp ./*.pkg.tar.zst "$2/"
 EOF
 		touch "$stamp"
 	done
+	# the mirrors as the downloader left them: the slow ones last
+	sed -n 's|^Server = \(.*\)/\$arch/\$repo$|\1|p' "$WMOS_WORK_DIR/mirrorlist-i686" >"$WMOS_WORK_DIR/mirrors-i686.new"
+	if [[ -s "$WMOS_WORK_DIR/mirrors-i686.new" ]]; then
+		mv -f "$WMOS_WORK_DIR/mirrors-i686.new" "$WMOS_WORK_DIR/mirrors-i686"
+	fi
+	rm -f "$WMOS_WORK_DIR/mirrors-i686.new"
 }
 
 # Waymaker and the installer, compiled as 32-bit. $1: pkgver, $2: package root.
