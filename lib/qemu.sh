@@ -89,17 +89,21 @@ run_qemu_iso() {
 		[[ -f "$own" ]] || cp "$vars" "$own"
 		extra+=(-drive "if=pflash,format=raw,readonly=on,file=$code")
 		extra+=(-drive "if=pflash,format=raw,file=$own")
-	else
-		extra+=(-boot order=d)
 	fi
 
+	# The disk first, then the ISO, as on a computer: an empty disk does not boot and the
+	# firmware goes on to the ISO; once installed, a reboot loads the installed system.
+	# The boot menu (Esc) still reaches the ISO.
 	"$qemu" \
 		-machine q35,accel=kvm:tcg \
 		-m "$WMOS_QEMU_MEMORY" \
 		-smp "$WMOS_QEMU_CPUS" \
 		-cpu max \
-		-cdrom "$iso" \
-		-drive "file=$disk,if=virtio,format=qcow2" \
+		-boot menu=on \
+		-drive "file=$disk,if=none,id=disk0,format=qcow2" \
+		-device virtio-blk-pci,drive=disk0,bootindex=1 \
+		-drive "file=$iso,if=none,id=cd0,media=cdrom,readonly=on" \
+		-device ide-cd,drive=cd0,bus=ide.1,bootindex=2 \
 		-netdev user,id=net0 \
 		-device virtio-net-pci,netdev=net0 \
 		-device virtio-vga \

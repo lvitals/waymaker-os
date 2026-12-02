@@ -493,6 +493,8 @@ else
 fi
 
 # QEMU binary presence (functional boot is --test-qemu)
+# --qemu boots the disk first and the ISO after it: after installing, the reboot loads the system.
+run qemu_boot_disk_first bash -c 'grep -q "virtio-blk-pci,drive=disk0,bootindex=1" lib/qemu.sh && grep -q "ide-cd,drive=cd0,bus=ide.1,bootindex=2" lib/qemu.sh && ! grep -q "order=d" lib/qemu.sh'
 run qemu_x86_64_present bash -c 'command -v qemu-system-x86_64'
 run qemu_i386_present bash -c 'command -v qemu-system-i386 || command -v qemu-system-x86_64'
 
