@@ -1,0 +1,35 @@
+# Arch Linux 32 builds zeromq against libsodium 1.0.18 (libsodium.so.23); the
+# libsodium 1.0.22 of this repository is libsodium.so.26. Rebuilt against it.
+# The same sources as Arch Linux x86_64: the commit of the tag v4.3.5.
+pkgname=zeromq
+pkgver=4.3.5
+pkgrel=1.1
+pkgdesc="Fast messaging system built on sockets (Waymaker OS, i686)"
+arch=('i686')
+url="http://www.zeromq.org"
+license=('MPL-2.0')
+depends=('gcc-libs' 'util-linux' 'libsodium')
+makedepends=('git')
+provides=('libzmq.so')
+options=('!debug')
+# the tag v4.3.5
+source=("$pkgname::git+https://github.com/zeromq/libzmq.git#commit=622fc6dde99ee172ebaa9c8628d85a7a1995a21d")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  ./autogen.sh
+}
+
+build() {
+  cd "$pkgname"
+  ./configure --prefix=/usr --with-libsodium --enable-curve --disable-Werror \
+    --disable-static --without-docs
+  make
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" install
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

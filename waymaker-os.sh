@@ -114,6 +114,10 @@ main() {
 
 	export WMOS_VERSION WMOS_WAYMAKER_REF WMOS_WORK_DIR WMOS_OUT_DIR
 	export WMOS_QEMU_NEW_DISK=${WMOS_QEMU_NEW_DISK:-0}
+	# The date changes at midnight: QEMU then boots the newest ISO already built.
+	if (( ! ${WMOS_VERSION_GIVEN:-0} && ! do_iso && ! do_deploy )); then
+		WMOS_PICK_LATEST_ISO=1
+	fi
 	export WMOS_QEMU_MEMORY WMOS_QEMU_CPUS WMOS_QEMU_DISK_SIZE WMOS_QEMU_DISPLAY WMOS_QEMU_TIMEOUT
 
 	WMOS_MIRRORLIST="$WMOS_WORK_DIR/mirrorlist"

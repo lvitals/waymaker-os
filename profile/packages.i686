@@ -57,6 +57,8 @@ libinput
 pixman
 libdrm
 mesa
+# Arch Linux 32: llvm-libs, which mesa loads, needs libxml2.so.2, now in libxml2-legacy
+libxml2-legacy
 seatd
 libsodium
 xorg-xwayland

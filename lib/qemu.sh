@@ -63,10 +63,9 @@ prepare_qemu_disk() {
 
 run_qemu_iso() {
 	local arch="$1"
-	local iso="$WMOS_OUT_DIR/$(iso_name_for "$arch")"
-	local qemu disk extra=()
+	local iso qemu disk extra=()
 
-	[[ -f "$iso" ]] || die "ISO not found: $iso (build with --build-iso first)"
+	select_iso "$arch"; iso="$ISO"
 	qemu="$(qemu_bin_for_arch "$arch")"
 	need_cmd "$qemu"
 	disk="$(prepare_qemu_disk "$arch")"
@@ -134,11 +133,10 @@ extract_iso_kernel() {
 # Headless smoke: boot ISO, wait for a serial banner / timeout, then stop.
 qemu_smoke_boot() {
 	local arch="$1"
-	local iso="$WMOS_OUT_DIR/$(iso_name_for "$arch")"
-	local qemu disk logf pid
+	local iso qemu disk logf pid
 	local timeout="${WMOS_QEMU_TIMEOUT}"
 
-	[[ -f "$iso" ]] || die "ISO not found for smoke test: $iso"
+	select_iso "$arch"; iso="$ISO"
 	qemu="$(qemu_bin_for_arch "$arch")"
 	need_cmd "$qemu"
 	disk="$(prepare_qemu_disk "$arch")"
@@ -198,10 +196,9 @@ qemu_smoke_boot() {
 # $1: arch, $2: bios | uefi
 qemu_test_install() {
 	local arch="$1" fw="$2"
-	local iso="$WMOS_OUT_DIR/$(iso_name_for "$arch")"
-	local dir="$WMOS_WORK_DIR/test-install-$arch-$fw" qemu pid elapsed=0 last="" line
+	local iso dir="$WMOS_WORK_DIR/test-install-$arch-$fw" qemu pid elapsed=0 last="" line
 	local common=() serial
-	[[ -f "$iso" ]] || die "ISO not found: $iso (build with --build-iso first)"
+	select_iso "$arch"; iso="$ISO"
 	qemu="$(qemu_bin_for_arch "$arch")"
 	need_cmd "$qemu"
 	need_cmd jq

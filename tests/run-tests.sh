@@ -31,6 +31,9 @@ run locales_en test -f installer/locales/en.txt
 run locales_pt test -f installer/locales/pt_BR.txt
 run packages_64 test -f profile/packages.x86_64
 run packages_32 test -f profile/packages.i686
+# releng's scripts are copied: their modes too (.zlogin runs .automated_script.sh)
+run releng_permissions bash -c 'for f in /root/.automated_script.sh /usr/local/bin/livecd-sound; do grep -qF "[\"$f\"]=\"0:0:755\"" lib/build-iso.sh || exit 1; done'
+run i686_libxml2_legacy bash -c 'grep -qx libxml2-legacy profile/packages.i686 && grep -q "PKGS+=(libxml2-legacy)" installer/scripts/wmos-install.sh'
 run target_pkgs test -f target/packages.waymaker
 chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh \
 	profile/airootfs/usr/bin/* 2>/dev/null || true
@@ -68,6 +71,13 @@ run mirror_country bash -c 'source lib/build-iso.sh; unset WMOS_MIRROR_COUNTRY
 run mirror_fallback bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
   source lib/build-iso.sh; rank_with_reflector() { return 1; }; rank_with_rankmirrors() { echo "Server = x"; }
   rank_mirrors; grep -q "Server = x" "$WMOS_MIRRORLIST"'
+# Without --version, QEMU boots the newest ISO already built, even after midnight.
+run qemu_latest_iso bash -c 'export WMOS_OUT_DIR; WMOS_OUT_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_OUT_DIR" EXIT
+  source lib/common.sh
+  touch "$WMOS_OUT_DIR"/waymaker-os-{2026.11.30,2026.12.01,2026.12.01.1}-i686.iso "$WMOS_OUT_DIR"/waymaker-os-2026.12.03-x86_64.iso
+  WMOS_VERSION=2026.12.02 WMOS_PICK_LATEST_ISO=1; select_iso i686
+  [[ $ISO == */waymaker-os-2026.12.01.1-i686.iso && $WMOS_VERSION == 2026.12.01.1 ]] || exit 1
+  WMOS_VERSION=2026.12.02 WMOS_PICK_LATEST_ISO=0; ! (select_iso i686) 2>/dev/null'
 # Read-only leftovers must not break the smoke boot, and a kernel that cannot be
 # extracted must fail it instead of booting a stale one.
 run smoke_stale_kernel bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
@@ -120,7 +130,7 @@ run users_autologin bash -c 'cfg_check "{\"autologin\":\"ana\",$U}" && ! cfg_che
 	! cfg_check "{\"autologin\":\"ana\",\"users\":[{\"login\":\"ana\",\"admin\":true,\"password_at_first_login\":true}]}"'
 run faces grep -q '"/usr/share/WPrefs/faces"' installer/src/faces.c
 run installer_icon python3 -c 'import xml.dom.minidom as m; m.parse("installer/data/waymaker-os-installer.svg")'
-run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium lua; do bash -n target/i686/$p/PKGBUILD || exit 1; done
+run i686_pkgbuilds bash -c 'for p in wlroots0.20 libdisplay-info libsodium zeromq lua; do bash -n target/i686/$p/PKGBUILD || exit 1; done
 	source lib/build-i686.sh; [[ " ${WMOS_I686_PACKAGES[*]} " == *" libsodium "* ]]'
 
 # The paths compiled in must be those of the package (WPrefs finds its icons by them).

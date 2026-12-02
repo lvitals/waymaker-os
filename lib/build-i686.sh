@@ -4,7 +4,7 @@
 WMOS_BUILDER32_IMAGE="${WMOS_BUILDER32_IMAGE:-localhost/waymaker-os-builder32}"
 # Packages Arch Linux 32 lacks or has too old, in build order.
 # lua last: an empty package that pulls lua54, not wanted where the others are built
-WMOS_I686_PACKAGES=(libdisplay-info libsodium wlroots0.20 lua)
+WMOS_I686_PACKAGES=(libdisplay-info libsodium zeromq wlroots0.20 lua)
 
 # pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo.
 write_pacman_conf_i686() {

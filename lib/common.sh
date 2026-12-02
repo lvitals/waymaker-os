@@ -89,3 +89,28 @@ iso_name_for() {
 img_name_for() {
 	printf 'waymaker-os-%s-%s.img' "$WMOS_VERSION" "$1"
 }
+
+# The newest version with an ISO for arch $1 in $WMOS_OUT_DIR, or nothing.
+latest_iso_version() {
+	local f v=() n
+	for f in "$WMOS_OUT_DIR"/waymaker-os-*-"$1".iso; do
+		[[ -f "$f" ]] || continue
+		n="${f##*/waymaker-os-}"
+		v+=("${n%-"$1".iso}")
+	done
+	(( ${#v[@]} )) || return 0
+	printf '%s\n' "${v[@]}" | sort -V | tail -n 1
+}
+
+# Sets ISO to the image of arch $1 that QEMU boots. Without --version, and when
+# this run builds no ISO, it is the newest one, so a build made before midnight
+# still boots after it. WMOS_VERSION follows, for the label of the image.
+select_iso() {
+	local v
+	if [[ "${WMOS_PICK_LATEST_ISO:-0}" -eq 1 ]]; then
+		v="$(latest_iso_version "$1")"
+		[[ -n "$v" ]] && WMOS_VERSION="$v"
+	fi
+	ISO="$WMOS_OUT_DIR/$(iso_name_for "$1")"
+	[[ -f "$ISO" ]] || die "ISO not found: $ISO (build with --build-iso first)"
+}

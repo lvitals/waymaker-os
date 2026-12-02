@@ -302,6 +302,8 @@ case "$MICROCODE" in
 	intel|amd) PKGS+=("$MICROCODE-ucode") ;;
 esac
 if [[ "$ARCH" == x86_64 ]]; then PKGS+=(reflector); fi
+# Arch Linux 32: llvm-libs, which mesa loads, needs libxml2.so.2, now in libxml2-legacy
+if [[ "$ARCH" == i686 ]]; then PKGS+=(libxml2-legacy); fi
 mapfile -t GFX_LIST <<<"$GFX_PACKAGES"
 PKGS+=("${GFX_LIST[@]}")
 if [[ "$AUDIO" == pipewire ]]; then PKGS+=(pipewire pipewire-alsa pipewire-pulse wireplumber); fi
