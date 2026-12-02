@@ -294,6 +294,44 @@ libwings_rebuilt() {
 }
 run libwings_rebuilt libwings_rebuilt
 
+# --deploy: only a main the last tag is not on is built and released, and the tag comes last.
+deploy_flow() {
+	local d r=0
+	d="$(mktemp -d)"
+	(
+		set -e
+		g() { git -c user.name=t -c user.email=t@example.org -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+		g init -q --bare "$d/remote.git"; g init -q "$d/w"; cd "$d/w"
+		echo a >f; g add f; g commit -qm one; g remote add origin "$d/remote.git"; g push -q origin main
+		mkdir -p "$d/bin"
+		# gh as a log of what it is asked; publishing makes the tag, as GitHub does
+		printf '#!/bin/bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"release edit"*) cd "%s/w"; git tag -f "$3" "$(cat %s/target)"; git push -q -f origin "$3" ;;\n"release create"*) for x; do [[ $p == --target ]] && echo "$x" >%s/target; p=$x; done ;;\n"release view"*" url"*) echo https://example.org/r ;;\n"release view"*) exit 1 ;;\nesac\n' "$d" "$d" "$d" "$d" >"$d/bin/gh"
+		chmod +x "$d/bin/gh"; export PATH="$d/bin:$PATH"
+		export WMOS_ROOT="$d/w" WMOS_OUT_DIR="$d/out" WMOS_WORK_DIR="$d/work"; mkdir -p "$d/out"
+		source "$OLDPWD/lib/deploy.sh"; WMOS_ROOT="$d/w"
+		build_iso_for_arch() { echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
+		build_img_for_arch() { echo img >"$WMOS_OUT_DIR/$(img_name_for "$1")"; }
+		mkdir -p "$d/w/tests"; printf '#!/bin/sh\n' >"$d/w/tests/run-tests.sh"; chmod +x "$d/w/tests/run-tests.sh"
+		echo tests >.gitignore; echo work >>.gitignore; g add .gitignore; g commit -qm ignore; g push -q origin main
+		# no tag yet: deployed
+		deploy >/dev/null; [[ "$(sort "$d/built" | tr '\n' ' ')" == "i686 x86_64 " ]] || exit 1
+		t="$(date +%Y.%m.%d)"
+		[[ "$(git rev-list -n1 "$t")" == "$(git rev-parse HEAD)" ]] || exit 2
+		[[ -s "$d/out/waymaker-os-$t-SHA256SUMS" && "$(wc -l <"$d/out/waymaker-os-$t-SHA256SUMS")" == 4 ]] || exit 3
+		grep -q -- "--draft" "$d/gh.log" && grep -q "release edit $t --draft=false" "$d/gh.log" || exit 4
+		# the tag on main: nothing
+		: >"$d/built"; deploy >/dev/null; [[ ! -s "$d/built" ]] || exit 5
+		# a new commit: another release of the same day
+		echo b >f; g commit -qam two; g push -q origin main
+		deploy >/dev/null; [[ -s "$d/built" ]] && git rev-parse -q --verify "refs/tags/$t.1" >/dev/null || exit 6
+		# changes not committed, or a checkout that is not main: refused
+		echo c >f; ! (deploy >/dev/null 2>&1) || exit 7; git checkout -q f
+		echo d >f; g commit -qam local; ! (deploy >/dev/null 2>&1) || exit 8
+	) || r=$?
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run deploy_flow deploy_flow
+
 # A QEMU left behind would keep the build lock: stopping the script stops it.
 run qemu_not_orphan bash -c 'export WMOS_WORK_DIR; WMOS_WORK_DIR="$(mktemp -d)"; trap "rm -rf $WMOS_WORK_DIR" EXIT
 	export WMOS_OUT_DIR="$WMOS_WORK_DIR"
