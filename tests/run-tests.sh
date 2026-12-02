@@ -264,6 +264,11 @@ qemu_disk() {
 		kill "$p"; wait "$p" 2>/dev/null || true
 		[[ "$got" == "$d/qemu-x86_64-disk-2.qcow2" ]] || { echo "got $got" >&2; exit 4; }
 		[[ "$(prepare_qemu_disk x86_64)" == "$d/qemu-x86_64-disk.qcow2" ]] || exit 5
+		# a new disk: empty again, its UEFI variables gone; one in use is left alone
+		qemu-io -f qcow2 -c "write -P 7 0 64k" "$d/qemu-x86_64-disk.qcow2" >/dev/null; touch "$d/qemu-x86_64-disk.vars.fd"
+		[[ "$(WMOS_QEMU_NEW_DISK=1 prepare_qemu_disk x86_64)" == "$d/qemu-x86_64-disk.qcow2" ]] || exit 6
+		[[ ! -e "$d/qemu-x86_64-disk.vars.fd" ]] || exit 7
+		qemu-io -f qcow2 -c "read -P 0 0 64k" "$d/qemu-x86_64-disk.qcow2" | grep -q "read 65536" || exit 8
 	) || r=$?
 	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
 }
@@ -305,7 +310,7 @@ deploy_flow() {
 		echo a >f; g add f; g commit -qm one; g remote add origin "$d/remote.git"; g push -q origin main
 		mkdir -p "$d/bin"
 		# gh as a log of what it is asked; publishing makes the tag, as GitHub does
-		printf '#!/bin/bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"release edit"*) cd "%s/w"; git tag -f "$3" "$(cat %s/target)"; git push -q -f origin "$3" ;;\n"release create"*) for x; do [[ $p == --target ]] && echo "$x" >%s/target; p=$x; done ;;\n"release view"*" url"*) echo https://example.org/r ;;\n"release view"*) exit 1 ;;\nesac\n' "$d" "$d" "$d" "$d" >"$d/bin/gh"
+		printf '#!/bin/bash\necho "$*" >>"%s/gh.log"\ncase "$*" in\n"api user"*) echo t ;;\n"repo view"*) echo WRITE ;;\n"release edit"*) cd "%s/w"; git tag -f "$3" "$(cat %s/target)"; git push -q -f origin "$3" ;;\n"release create"*) for x; do [[ $p == --target ]] && echo "$x" >%s/target; p=$x; done ;;\n"release view"*" url"*) echo https://example.org/r ;;\n"release view"*) exit 1 ;;\nesac\n' "$d" "$d" "$d" "$d" >"$d/bin/gh"
 		chmod +x "$d/bin/gh"; export PATH="$d/bin:$PATH"
 		export WMOS_ROOT="$d/w" WMOS_OUT_DIR="$d/out" WMOS_WORK_DIR="$d/work"; mkdir -p "$d/out"
 		source "$OLDPWD/lib/deploy.sh"; WMOS_ROOT="$d/w"

@@ -52,7 +52,8 @@ Test options:
   --qemu                     Launch interactive QEMU with the built ISO
   --memory <MiB>             QEMU RAM (default: 768, weak-hardware profile)
   --cpus <N>                 QEMU vCPUs (default: 1)
-  --disk-size <size>         QEMU virt disk size (default: 8G)
+  --disk-size <size>         QEMU virtual disk size (default: 24G)
+  --new-disk                 --qemu on a new, empty virtual disk (what the old one had is erased)
   --display <backend>        QEMU display (default: gtk; use none for CI)
   --timeout <seconds>        Smoke-boot timeout (default: 120)
 
@@ -65,6 +66,7 @@ Examples:
   ./waymaker-os.sh --test
   ./waymaker-os.sh --deploy
   ./waymaker-os.sh --qemu --arch x86_64 --memory 512 --cpus 1
+  ./waymaker-os.sh --qemu --arch x86_64 --memory 2048 --new-disk
   ./waymaker-os.sh --arch x86_64 --build-iso --test-qemu
 EOF
 }
@@ -101,6 +103,7 @@ main() {
 			--qemu)           do_qemu=1; shift ;;
 			--memory)         WMOS_QEMU_MEMORY="${2:-}"; shift 2 ;;
 			--cpus)           WMOS_QEMU_CPUS="${2:-}"; shift 2 ;;
+			--new-disk)       WMOS_QEMU_NEW_DISK=1; shift ;;
 			--disk-size)      WMOS_QEMU_DISK_SIZE="${2:-}"; shift 2 ;;
 			--display)        WMOS_QEMU_DISPLAY="${2:-}"; shift 2 ;;
 			--timeout)        WMOS_QEMU_TIMEOUT="${2:-}"; shift 2 ;;
@@ -110,6 +113,7 @@ main() {
 	done
 
 	export WMOS_VERSION WMOS_WAYMAKER_REF WMOS_WORK_DIR WMOS_OUT_DIR
+	export WMOS_QEMU_NEW_DISK=${WMOS_QEMU_NEW_DISK:-0}
 	export WMOS_QEMU_MEMORY WMOS_QEMU_CPUS WMOS_QEMU_DISK_SIZE WMOS_QEMU_DISPLAY WMOS_QEMU_TIMEOUT
 
 	WMOS_MIRRORLIST="$WMOS_WORK_DIR/mirrorlist"

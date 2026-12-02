@@ -34,9 +34,21 @@ prepare_qemu_disk() {
 		fi
 		# Refused while a QEMU has it open for writing.
 		if ! info="$(qemu-img info --output=json "$disk" 2>/dev/null)"; then
+			if [[ "${WMOS_QEMU_NEW_DISK:-0}" -eq 1 ]]; then
+				warn "$(basename "$disk") is open in another QEMU; it is kept"
+				continue
+			fi
 			qemu-img info -U "$disk" >/dev/null 2>&1 || die "$disk cannot be read (damaged?): remove it to start again"
 			warn "$(basename "$disk") is open in another QEMU; using another disk"
 			continue
+		fi
+		# A new, empty disk asked for: this one (not in use) and its UEFI variables start again.
+		if [[ "${WMOS_QEMU_NEW_DISK:-0}" -eq 1 ]]; then
+			log "New empty disk: $(basename "$disk")" >&2
+			rm -f "$disk" "${disk%.qcow2}.vars.fd"
+			qemu-img create -q -f qcow2 "$disk" "$WMOS_QEMU_DISK_SIZE" >&2 || die "Cannot create $disk"
+			printf '%s\n' "$disk"
+			return
 		fi
 		want="$(numfmt --from=iec "$WMOS_QEMU_DISK_SIZE")" || die "Invalid --disk-size: $WMOS_QEMU_DISK_SIZE"
 		if (( $(jq '."virtual-size"' <<<"$info") < want )); then

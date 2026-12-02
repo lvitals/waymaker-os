@@ -83,12 +83,25 @@ Check the files with: sha256sum -c waymaker-os-$WMOS_VERSION-SHA256SUMS"
 	log "Released: $(gh release view "$WMOS_VERSION" --json url -q .url)"
 }
 
+# The account gh uses must be able to publish here. Not "gh auth status": it fails when any
+# other account it knows has an expired token, the one in use being fine.
+deploy_check_gh() {
+	local who can
+	need_cmd gh
+	who="$(cd "$WMOS_ROOT" && gh api user -q .login 2>/dev/null)" \
+		|| die "gh cannot reach GitHub with its active account: run gh auth login (or gh auth switch)"
+	can="$(cd "$WMOS_ROOT" && gh repo view --json viewerPermission -q .viewerPermission 2>/dev/null)" || can=""
+	[[ "$can" =~ ^(ADMIN|MAINTAIN|WRITE)$ ]] \
+		|| die "The account $who of gh cannot publish releases in this repository (${can:-no access}): gh auth switch"
+	log "Publishing as $who"
+}
+
 deploy() {
 	local commit a
 	commit="$(deploy_needed)" || return 1
 	[[ -n "$commit" ]] || return 0
 	need_cmd gh
-	gh auth status >/dev/null 2>&1 || die "gh is not logged in: run gh auth login"
+	deploy_check_gh || return 1
 	# the version is that of the tag, unless one was given
 	[[ "${WMOS_VERSION_GIVEN:-0}" -eq 1 ]] || WMOS_VERSION="$(deploy_version)" || return 1
 	if git_root rev-parse -q --verify "refs/tags/$WMOS_VERSION" >/dev/null; then die "The tag $WMOS_VERSION exists already"; fi
