@@ -407,7 +407,6 @@ void wmos_net_build(WMOSApp *app, WMBox *box)
 	WMAddBoxWidget(box, line, False, True);
 
 	np.list = WMCreateList(box);
-	WMSetListOverlayScroller(np.list, True);
 	WMSetListUserDrawProc(np.list, draw_row);
 	WMSetListUserDrawItemHeight(np.list, ROW_HEIGHT);
 	WMSetListAction(np.list, row_chosen, NULL);

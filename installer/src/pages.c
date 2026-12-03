@@ -520,7 +520,6 @@ static void add_row(WMOSApp *app, WMBox *box, const WMOSField *f)
 		WMSetLabelFont(name, app->bold_font);
 		WMAddBoxWidget(box, name, False, True);
 		l = WMCreateList(box);
-		WMSetListOverlayScroller(l, True);
 		for (i = 0; i < row->options.count; i++)
 			WMInsertListItem(l, i, row->options.items[i].label);
 		if (!row->options.count)
@@ -591,7 +590,6 @@ void wmos_summary(WMOSApp *app, WMBox *box)
 	WMOSRow row;
 	int p, i, o, n = 0;
 
-	WMSetListOverlayScroller(l, True);
 	for (p = 0; p < wmos_page_count; p++) {
 		if (wmos_pages[p].summary) {
 			char line[768];

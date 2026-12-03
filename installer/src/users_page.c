@@ -406,7 +406,6 @@ void wmos_users_build(WMOSApp *app, WMBox *box)
 	WMAddBoxWidget(box, both, True, True);
 
 	pg.list = WMCreateList(left);
-	WMSetListOverlayScroller(pg.list, True);
 	WMSetListUserDrawProc(pg.list, draw_user);
 	WMSetListUserDrawItemHeight(pg.list, ROW);
 	WMSetListAction(pg.list, row_chosen, NULL);

@@ -220,7 +220,6 @@ static WMList *list(WMBox *box, WMBox **col, unsigned height, Bool grows)
 	WMBox *line = WMCreateRowBox(box);
 	WMList *l = WMCreateList(line);
 
-	WMSetListOverlayScroller(l, True);
 	WMSetWidgetPreferredSize(l, 160, height);
 	WMAddBoxWidget(line, l, True, True);
 	*col = WMCreateColumnBox(line);

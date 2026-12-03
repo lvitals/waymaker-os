@@ -878,7 +878,6 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 		WMAddBoxWidget(box, header, False, True);
 	}
 	pg.table = WMCreateList(box);
-	WMSetListOverlayScroller(pg.table, True);
 	WMSetListUserDrawProc(pg.table, draw_row);
 	WMSetListUserDrawItemHeight(pg.table, ROW);
 	WMSetListAction(pg.table, row_chosen, NULL);

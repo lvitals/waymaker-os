@@ -429,7 +429,6 @@ static WMList *list(WMBox *box, WMListDrawProc *proc, WMAction *twice)
 {
 	WMList *l = WMCreateList(box);
 
-	WMSetListOverlayScroller(l, True);
 	WMSetListUserDrawProc(l, proc);
 	WMSetListUserDrawItemHeight(l, ROW);
 	WMSetListAction(l, chosen, NULL);
