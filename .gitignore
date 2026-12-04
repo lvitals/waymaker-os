@@ -4,6 +4,8 @@
 /vendor/waymaker/
 /vendor/repo/
 /vendor/pkg/
+# the libwings.a built for the installer: of which sources (lib/build-waymaker.sh)
+/vendor/.libwings-revision
 *.iso
 *.img
 *.qcow2
