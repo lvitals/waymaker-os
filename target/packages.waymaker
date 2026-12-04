@@ -2,6 +2,7 @@
 # No desktop environment choice: Waymaker is the desktop.
 
 base
+base-devel
 linux-lts
 linux-firmware
 amd-ucode
@@ -31,9 +32,8 @@ accountsservice
 xdg-user-dirs
 xdg-utils
 git
+bash-completion
 nano
-vim
 less
-htop
 # Local Waymaker package
 waymaker-git
