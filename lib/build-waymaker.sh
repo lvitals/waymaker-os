@@ -211,6 +211,16 @@ check_package_prefix() {
 				die "WPrefs in $pkg was not built for /usr"
 			fi
 		done
+		# The programs load the shared libwings from /usr/lib, not from the tree they were built in.
+		need_cmd readelf
+		bsdtar -xOf "$pkg" usr/bin/WPrefs >"$tmp/bin"
+		local so runpath
+		so="$(readelf -d "$tmp/bin" | sed -n 's/.*(NEEDED).*\[\(libwings\.so[^]]*\)\].*/\1/p')"
+		runpath="$(readelf -d "$tmp/bin" | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\].*/\2/p')"
+		if [[ -n "$so" ]]; then
+			grep -qxE "(\./)?usr/lib/${so//./\\.}" <<<"$list" || die "$pkg lacks usr/lib/$so, which its programs load"
+			[[ "$runpath" == /usr/lib ]] || die "WPrefs in $pkg looks for libwings in '$runpath', not /usr/lib"
+		fi
 	done
 	rm -rf "$tmp"
 }

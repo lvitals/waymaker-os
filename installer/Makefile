@@ -10,7 +10,9 @@ LIBWINGS_LIB ?= ../vendor/waymaker/libwings
 
 CPPFLAGS = -I$(LIBWINGS_INC) -DWMOS_LOCALE_DIR=\"../locales\"
 LDFLAGS =
-LDLIBS = -L$(LIBWINGS_LIB) -lwings -lm -lpthread
+# libwings.a by name: -lwings would take libwings.so, built beside it, and the installer
+# would need the libwings of the system it runs on
+LDLIBS = $(LIBWINGS_LIB)/libwings.a -lm -lpthread
 
 SRCS = src/main.c src/app.c src/config.c src/i18n.c src/pages.c src/backend.c src/sysdata.c src/job.c src/json.c src/users.c src/faces.c src/users_page.c src/disks.c src/disk_page.c src/hostname.c src/net.c src/net_page.c src/software.c src/software_page.c src/xkb.c src/keyboard_page.c src/gfx.c src/online.c
 OBJS = $(SRCS:.c=.o)
