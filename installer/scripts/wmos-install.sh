@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 LOG_FILE="${WMOS_INSTALL_LOG:-/tmp/wmos-install.log}"
 TARGET="${WMOS_TARGET_ROOT:-/mnt}"
 SHARE=/usr/share/waymaker-os
+# The pacman repository of Waymaker OS (lib/deploy-waymaker.sh publishes it); $arch is pacman's.
+WAYMAKER_REPO='https://github.com/lvitals/waymaker/releases/download/repo-$arch'
 CONFIG="" REMOVE_CONFIG=0 CHECK_ONLY=0
 
 log() { printf '%s\n' "$*"; }
@@ -560,13 +562,14 @@ if [[ "$SWAP_DISK" != 0 ]]; then
 	printf '/swapfile none swap defaults 0 0\n' >>"$TARGET/etc/fstab"
 fi
 
-# pacman of the installed system
-# before [core]: pacman takes a package from the first repository that has it, and ours
+# pacman of the installed system: the repository of Waymaker OS on GitHub, which pacman -Syu
+# updates waymaker-git from (the medium's is not kept: its packages only get old).
+# Before [core]: pacman takes a package from the first repository that has it, and ours
 # replace those of the distribution (fontconfig, lua... on i686)
-if ! grep -q '^\[waymaker-local\]' "$TARGET/etc/pacman.conf"; then
-	sed -i "0,/^\[core\]/s||[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://$SHARE/repo/$ARCH\n\n[core]|" \
+if ! grep -q '^\[waymaker\]' "$TARGET/etc/pacman.conf"; then
+	sed -i "0,/^\[core\]/s||[waymaker]\nSigLevel = Optional TrustAll\nServer = $WAYMAKER_REPO\n\n[core]|" \
 		"$TARGET/etc/pacman.conf"
-	grep -q '^\[waymaker-local\]' "$TARGET/etc/pacman.conf" || die "Cannot add waymaker-local to the pacman.conf of the system"
+	grep -q '^\[waymaker\]' "$TARGET/etc/pacman.conf" || die "Cannot add the repository of Waymaker OS to the pacman.conf of the system"
 fi
 sed -i "s/^#\?ParallelDownloads.*/ParallelDownloads = $PARALLEL/" "$TARGET/etc/pacman.conf"
 if [[ "$ARCH" == i686 ]]; then
@@ -576,8 +579,6 @@ elif on multilib; then
 	sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' "$TARGET/etc/pacman.conf"
 fi
 cp /etc/pacman.d/mirrorlist "$TARGET/etc/pacman.d/mirrorlist"
-mkdir -p "$TARGET$SHARE"
-cp -a "$SHARE/repo" "$TARGET$SHARE/"
 
 # --- users ---
 progress 84 stage_users

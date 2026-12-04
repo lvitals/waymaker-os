@@ -353,6 +353,10 @@ deploy_flow() {
 		chmod +x "$d/bin/gh"; export PATH="$d/bin:$PATH"
 		export WMOS_ROOT="$d/w" WMOS_OUT_DIR="$d/out" WMOS_WORK_DIR="$d/work"; mkdir -p "$d/out"
 		source "$OLDPWD/lib/deploy.sh"; WMOS_ROOT="$d/w"
+		# the repository of waymaker-git goes out after the release, of the Waymaker built
+		waymaker_check_gh() { :; }
+		waymaker_deploy_version() { echo "v-$1"; }
+		waymaker_publish() { echo "$WMOS_WAYMAKER_PKGVER $*" >>"$d/published"; }
 		build_iso_for_arch() { echo iso >"$WMOS_OUT_DIR/$(iso_name_for "$1")"; echo "$1" >>"$d/built"; }
 		build_img_for_arch() { echo img >"$WMOS_OUT_DIR/$(img_name_for "$1")"; }
 		# Waymaker and the packages of the images as the "remote" has them now; the build
@@ -373,6 +377,7 @@ deploy_flow() {
 		# no tag yet: deployed
 		deploy >/dev/null; [[ "$(sort "$d/built" | tr '\n' ' ')" == "i686 x86_64 " ]] || exit 1
 		[[ "$(sort "$d/ranked" | tr '\n' ' ')" == "i686 1 x86_64 1 " ]] || exit 20
+		[[ "$(cat "$d/published")" == "v-$(cat "$d/wm") $(cat "$d/wm") x86_64 i686" ]] || exit 21
 		t="$(date +%Y.%m.%d)"
 		[[ "$(git rev-list -n1 "$t")" == "$(git rev-parse HEAD)" ]] || exit 2
 		[[ -s "$d/out/waymaker-os-$t-SHA256SUMS" && "$(wc -l <"$d/out/waymaker-os-$t-SHA256SUMS")" == 4 ]] || exit 3
@@ -516,8 +521,121 @@ run mirrors32_rank mirrors32_rank
 # pango of Arch Linux 32 needs fontconfig 2.17 or later; its own is 2.14.
 run i686_fontconfig bash -c 'source <(grep -E "^(pkgver|epoch|provides)=" target/i686/fontconfig/PKGBUILD)
   [[ $(printf "%s\n" 2.17 "$pkgver" | sort -V | head -n1) == 2.17 && $epoch == 2 && " ${provides[*]} " == *" libfontconfig.so=1-32 "* ]]'
-# The installed system takes our packages first: waymaker-local comes before [core].
-run target_local_repo_first grep -qF '0,/^\[core\]/s||[waymaker-local]' installer/scripts/wmos-install.sh
+# The installed system takes our packages first, from the repository --deploy-waymaker publishes
+# (pacman -Syu updates them from it): [waymaker] before [core], and not the medium's.
+run target_remote_repo_first bash -c 'grep -qF "0,/^\[core\]/s||[waymaker]" installer/scripts/wmos-install.sh
+	! grep -nE "file://.*repo|cp -a \"\\\$SHARE/repo\"" <(sed -n "/^# pacman of the installed system/,/^# --- users/p" installer/scripts/wmos-install.sh)
+	source lib/deploy-waymaker.sh
+	url="https://github.com/$(waymaker_github_repo)/releases/download/$(waymaker_release_tag "\$arch")"
+	grep -qxF "WAYMAKER_REPO='"'"'$url'"'"'" installer/scripts/wmos-install.sh'
+
+# Waymaker OS and waymaker-git are numbered by day: YYYY.MM.DD, then .1, .2... after the last.
+run next_version bash -c 'source lib/deploy.sh; t="$(date +%Y.%m.%d)"
+	[[ "$(printf "" | next_version)" == "$t" && "$(printf "2020.01.01.5\nrepo-x86_64\n" | next_version)" == "$t" ]]
+	[[ "$(printf "%s\n" "$t" | next_version)" == "$t.1" && "$(printf "%s\n" "$t.3" "$t" "$t.10" | next_version)" == "$t.11" ]]
+	# newer than the versions of before, which were commits
+	(( $(vercmp "$t" 520e09b) > 0 && $(vercmp "$t.1" "$t") > 0 && $(vercmp "$t.10" "$t.9") > 0 ))'
+
+# --deploy-waymaker: the pacman repository of each arch in the release repo-<arch> of Waymaker,
+# only the last one; pacman finds what its database names.
+waymaker_deploy_flow() {
+	local d r=0
+	d="$(mktemp -d)"
+	(
+		set -e
+		g() { git -c user.name=t -c user.email=t@example.org "$@" >/dev/null 2>&1; }
+		mkdir -p "$d/bin" "$d/rel"
+		# gh as the releases of GitHub, in $d/rel: <tag>/ its files, <tag>.sha its commit
+		cat >"$d/bin/gh" <<'GH'
+#!/bin/bash
+echo "$*" >>"$STATE/gh.log"
+args=("$@"); tag="${args[2]}"; rel="$STATE/rel"
+case "$1 $2" in
+"repo view") echo WRITE ;;
+"api repos/"*) [[ "$2" == */git/ref/tags/* ]] || exit 1; cat "$rel/${2##*/}.sha" 2>/dev/null || exit 1 ;;
+"api -X") t="${4##*/}"; [[ -d "$rel/$t" ]] || exit 1; echo "${6#sha=}" >"$rel/$t.sha" ;;
+"release view") [[ -d "$rel/$tag" ]] || exit 1; [[ "$*" != *assets* ]] || ls "$rel/$tag" ;;
+"release create")
+	[[ ! -d "$rel/$tag" ]] || exit 1; mkdir "$rel/$tag"
+	set -- "${args[@]:3}"
+	while (( $# )); do
+		case "$1" in --target) echo "$2" >"$rel/$tag.sha"; shift 2 ;; -R|--title|--notes) shift 2 ;; --*) shift ;; *) cp "$1" "$rel/$tag/"; shift ;; esac
+	done ;;
+"release upload") [[ -d "$rel/$tag" ]] || exit 1; for f in "${args[@]:6}"; do cp "$f" "$rel/$tag/"; done ;;
+"release delete-asset") rm "$rel/$tag/$4" ;;
+"release edit") ;;
+*) exit 1 ;;
+esac
+GH
+		chmod +x "$d/bin/gh"; export PATH="$d/bin:$PATH" STATE="$d"
+		export WMOS_ROOT="$OLDPWD" WMOS_WORK_DIR="$d/work" WMOS_VENDOR_DIR="$d/vendor"
+		source lib/build-waymaker.sh; source lib/deploy.sh; source lib/deploy-waymaker.sh
+		# a package as pacman has them: name, version, arch
+		mkpkg() {
+			local root; root="$(mktemp -d)"
+			printf "pkgname = %s\npkgver = %s\narch = %s\nsize = 1\n" "$1" "$2" "$3" >"$root/.PKGINFO"
+			mkdir -p "$WMOS_REPO_DIR/$3"
+			(cd "$root" && bsdtar --zstd -cf "$WMOS_REPO_DIR/$3/$1-$2-$3.pkg.tar.zst" .PKGINFO)
+			rm -rf "$root"
+		}
+		# where common.sh has it: WMOS_VENDOR_DIR/waymaker
+		export WMOS_WAYMAKER_SRC="$d/vendor/waymaker"; g init -q "$d/vendor/waymaker"
+		g -C "$d/vendor/waymaker" commit -q --allow-empty -m w1; git -C "$d/vendor/waymaker" rev-parse HEAD >"$d/wm1"
+		g -C "$d/vendor/waymaker" commit -q --allow-empty -m w2; git -C "$d/vendor/waymaker" rev-parse HEAD >"$d/wm2"
+		cp "$d/wm1" "$d/wm"
+		waymaker_remote_commit() { cat "$d/wm"; }
+		rank_mirrors_i686() { :; }
+		uname() { echo x86_64; }
+		need_cmd() { [[ "$1" == podman ]] || command -v "$1" >/dev/null; }
+		# what is built on i686 is there already, an epoch in its name
+		build_i686_dependencies() { [[ -e "$WMOS_REPO_DIR/i686/fontconfig-2:2.18-1-i686.pkg.tar.zst" ]] || mkpkg fontconfig 2:2.18-1 i686; }
+		build_waymaker_package() {
+			git -C "$WMOS_WAYMAKER_SRC" checkout -q "$WMOS_WAYMAKER_PIN"
+			rm -f "$WMOS_REPO_DIR/$1"/waymaker-git-*; mkpkg waymaker-git "$(waymaker_pkgver)-1" "$1"
+		}
+		# each deploy a run of its own, strict as waymaker-os.sh (a test runs with errexit off)
+		export d
+		declare -f mkpkg waymaker_remote_commit rank_mirrors_i686 uname need_cmd \
+			build_i686_dependencies build_waymaker_package >"$d/stubs.sh"
+		dw() {
+			bash -euo pipefail -c 'source lib/build-waymaker.sh; source lib/deploy.sh; source lib/deploy-waymaker.sh
+				source "$1"; deploy_waymaker x86_64 i686' _ "$d/stubs.sh" >/dev/null
+		}
+		t="$(date +%Y.%m.%d)"
+		# no release yet: made
+		dw
+		for a in x86_64 i686; do
+			[[ "$(cat "$d/rel/repo-$a.sha")" == "$(cat "$d/wm1")" && -f "$d/rel/repo-$a/waymaker-git-$t-1-$a.pkg.tar.zst" ]] || exit 1
+			# what pacman asks for are files, not links
+			[[ -f "$d/rel/repo-$a/waymaker.db" && ! -L "$d/rel/repo-$a/waymaker.db" && -f "$d/rel/repo-$a/waymaker.files" ]] || exit 2
+		done
+		# the name of the release, the one the database has: no ":"
+		[[ -f "$d/rel/repo-i686/fontconfig-2.2.18-1-i686.pkg.tar.zst" ]] || exit 3
+		bsdtar -xOf "$d/rel/repo-i686/waymaker.db" | grep -qx "fontconfig-2.2.18-1-i686.pkg.tar.zst" || exit 4
+		bsdtar -xOf "$d/rel/repo-i686/waymaker.db" | grep -qx "2:2.18-1" || exit 5
+		# the same commit: nothing built again goes up
+		n="$(grep -c "release \(create\|upload\)" "$d/gh.log")"
+		dw
+		[[ "$(grep -c "release \(create\|upload\)" "$d/gh.log")" == "$n" ]] || exit 6
+		# a new commit: the next version of the day, the tag moved, the package of before gone
+		cp "$d/wm2" "$d/wm"; : >"$d/gh.log"
+		dw
+		for a in x86_64 i686; do
+			[[ "$(cat "$d/rel/repo-$a.sha")" == "$(cat "$d/wm2")" ]] || exit 7
+			[[ "$(ls "$d/rel/repo-$a" | grep -c "^waymaker-git-")" == 1 && -f "$d/rel/repo-$a/waymaker-git-$t.1-1-$a.pkg.tar.zst" ]] || exit 8
+			bsdtar -xOf "$d/rel/repo-$a/waymaker.db" | grep -qx "$t.1-1" || exit 9
+			# the packages before the database that names them, and the old ones gone last
+			p="$(grep -n "release upload repo-$a .*\.pkg\.tar" "$d/gh.log" | cut -d: -f1)"
+			b="$(grep -n "release upload repo-$a .*waymaker\.db" "$d/gh.log" | cut -d: -f1)"
+			x="$(grep -n "release delete-asset repo-$a waymaker-git-$t-1" "$d/gh.log" | cut -d: -f1)"
+			[[ -n "$p" && -n "$b" && -n "$x" ]] && (( p < b && b < x )) || exit 10
+		done
+		[[ -f "$d/rel/repo-i686/fontconfig-2.2.18-1-i686.pkg.tar.zst" ]] || exit 11
+		! grep -q "release create" "$d/gh.log" || exit 12
+	) || r=$?
+	rm -rf "$d"; [[ $r == 0 ]] || { echo "r=$r" >&2; return 1; }
+}
+run waymaker_deploy_flow waymaker_deploy_flow
 run install_ranks_i686 bash -c 'grep -q "wmos-mirrors32.sh\" >" installer/scripts/wmos-install.sh && grep -q "wmos-mirrors32.sh\"" lib/build-i686.sh'
 # A mirror that crawls while the databases come is left too.
 download_db_stall() {

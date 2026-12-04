@@ -20,6 +20,8 @@ source "$SCRIPT_DIR/lib/build-iso.sh"
 source "$SCRIPT_DIR/lib/qemu.sh"
 # shellcheck source=lib/deploy.sh
 source "$SCRIPT_DIR/lib/deploy.sh"
+# shellcheck source=lib/deploy-waymaker.sh
+source "$SCRIPT_DIR/lib/deploy-waymaker.sh"
 
 usage() {
 	cat <<'EOF'
@@ -40,7 +42,13 @@ Build options:
   --deploy                   When main has commits after the last tag, or Waymaker or a package of
                              the images changed since the last release (its MANIFEST): test, build
                              ISO and IMG of x86_64 and i686 (waymaker-os-<date>-<arch>.iso), and
-                             publish them as a GitHub release tagged with the date (needs gh logged in)
+                             publish them as a GitHub release tagged with the date (needs gh logged in);
+                             then the pacman repository too, as --deploy-waymaker
+  --deploy-waymaker          Build waymaker-git of the commit of --waymaker-ref (and on i686 what it is
+                             built on) and publish it as the pacman repository of the installed systems:
+                             the release repo-<arch> of Waymaker on GitHub, which keeps only the last
+                             one. Versioned as the releases (YYYY.MM.DD, then .1...). Both arches unless
+                             --arch is given
   --refresh-mirrors          Rank mirrors again (ranking is reused for 24h)
   --work-dir <path>          Working directory (default: ./work)
   --out-dir <path>           Output directory (default: ./out)
@@ -66,6 +74,7 @@ Examples:
   ./waymaker-os.sh --arch all --build-iso --build-img
   ./waymaker-os.sh --test
   ./waymaker-os.sh --deploy
+  ./waymaker-os.sh --deploy-waymaker
   ./waymaker-os.sh --qemu --arch x86_64 --memory 512 --cpus 1
   ./waymaker-os.sh --qemu --arch x86_64 --memory 2048 --new-disk
   ./waymaker-os.sh --arch x86_64 --build-iso --test-qemu
@@ -73,8 +82,8 @@ EOF
 }
 
 main() {
-	local arch="x86_64"
-	local do_deploy=0 do_iso=0 do_img=0 do_fetch=0 do_installer=0 do_package=0
+	local arch="x86_64" arch_given=0
+	local do_deploy=0 do_deploy_waymaker=0 do_iso=0 do_img=0 do_fetch=0 do_installer=0 do_package=0
 	local do_test_install=0 firmware=all
 	local do_test=0 do_test_qemu=0 do_qemu=0
 
@@ -85,7 +94,7 @@ main() {
 
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-			--arch)           arch="$(normalize_arch "${2:-}")"; shift 2 ;;
+			--arch)           arch="$(normalize_arch "${2:-}")"; arch_given=1; shift 2 ;;
 			--build-iso)      do_iso=1; shift ;;
 			--build-img)      do_img=1; shift ;;
 			--fetch-only)     do_fetch=1; shift ;;
@@ -93,6 +102,7 @@ main() {
 			--build-package)  do_package=1; shift ;;
 			--version)        WMOS_VERSION="${2:-}"; WMOS_VERSION_GIVEN=1; shift 2 ;;
 			--deploy)         do_deploy=1; shift ;;
+			--deploy-waymaker) do_deploy_waymaker=1; shift ;;
 			--waymaker-ref)   WMOS_WAYMAKER_REF="${2:-}"; shift 2 ;;
 			--refresh-mirrors) WMOS_REFRESH_MIRRORS=1; shift ;;
 			--work-dir)       WMOS_WORK_DIR="$(realpath -m -- "${2:?--work-dir needs a path}")"; shift 2 ;;
@@ -132,13 +142,20 @@ main() {
 		fetch_waymaker
 	fi
 
-	if (( do_iso || do_img || do_package || do_installer || do_deploy )); then
+	if (( do_iso || do_img || do_package || do_installer || do_deploy || do_deploy_waymaker )); then
 		lock_build
 	fi
 
 	local a
 	if [[ "$do_deploy" -eq 1 ]]; then
 		deploy
+	fi
+
+	if [[ "$do_deploy_waymaker" -eq 1 ]]; then
+		local arches
+		(( arch_given )) || arch=all
+		mapfile -t arches < <(arch_list "$arch")
+		deploy_waymaker "${arches[@]}"
 	fi
 
 	if [[ "$do_package" -eq 1 ]]; then

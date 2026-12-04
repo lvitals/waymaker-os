@@ -15,9 +15,9 @@ conflicts=('waymaker')
 source=()
 sha256sums=()
 
+# Numbered as Waymaker OS (YYYY.MM.DD); a deploy stamps the version of its repository.
 pkgver() {
-  cd "$srcdir/waymaker"
-  git describe --tags --always 2>/dev/null | sed 's/^v//;s/-/./g' || date +%Y%m%d
+  date +%Y.%m.%d
 }
 
 prepare() {

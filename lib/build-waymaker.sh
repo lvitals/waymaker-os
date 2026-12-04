@@ -121,12 +121,10 @@ fetch_waymaker() {
 	ensure_build_tree_owned "$WMOS_WAYMAKER_SRC"
 }
 
+# Numbered as Waymaker OS: a deploy gives the version of its repository (YYYY.MM.DD, then .1...),
+# another build that of today. pacman -Syu updates from it the installed systems.
 waymaker_pkgver() {
-	git -C "$WMOS_WAYMAKER_SRC" describe --tags --always 2>/dev/null \
-		| sed 's/^v//;s/-/./g' \
-		| tr -c 'A-Za-z0-9._' '.' \
-		| sed 's/\.$//' \
-		|| date +%Y%m%d
+	printf '%s\n' "${WMOS_WAYMAKER_PKGVER:-$(date +%Y.%m.%d)}"
 }
 
 # Arch's filesystem package owns /usr/sbin as a symlink to bin; shipping a real

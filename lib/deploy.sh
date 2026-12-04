@@ -20,16 +20,26 @@ last_tag_commit() {
 # Tags named as the releases are: YYYY.MM.DD, then YYYY.MM.DD.N.
 WMOS_RELEASE_TAG='^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'
 
-# The version of today; a later release of the same day gets .1, .2... after the last one,
-# also when the earlier ones were removed.
-deploy_version() {
-	local base n=-1 tag i
+# The version of today after those read (one a line): YYYY.MM.DD, and a later one of the same
+# day gets .1, .2... after the last one. Waymaker OS and waymaker-git are numbered so.
+next_version() {
+	local base n=-1 v i
 	base="$(date +%Y.%m.%d)"
-	while read -r tag; do
-		[[ "$tag" == "$base" ]] && i=0 || i="${tag#"$base".}"
+	while read -r v; do
+		[[ "$v" =~ $WMOS_RELEASE_TAG ]] || continue
+		if [[ "$v" == "$base" ]]; then i=0
+		elif [[ "$v" == "$base".* ]]; then i="${v#"$base".}"
+		else continue
+		fi
 		(( i > n )) && n=$i
-	done < <(git_root tag -l "$base" "$base.*" | grep -E "$WMOS_RELEASE_TAG")
+	done
 	if (( n < 0 )); then printf '%s\n' "$base"; else printf '%s.%s\n' "$base" "$((n + 1))"; fi
+}
+
+# The version of the release of today, after the tags of the earlier ones, also when they
+# were removed.
+deploy_version() {
+	git_root tag -l | next_version
 }
 
 # What is built must be what is tagged: the checkout is main as it is on the remote, unchanged.
@@ -267,6 +277,8 @@ deploy() {
 	local commit a
 	# the account first: git reaches GitHub through it too
 	deploy_check_gh || return 1
+	# the images and the repository of the installed systems have the same waymaker-git
+	waymaker_check_gh
 	commit="$(deploy_needed)" || return 1
 	[[ -n "$commit" ]] || return 0
 	# the version is that of the tag, unless one was given
@@ -277,7 +289,8 @@ deploy() {
 	"$WMOS_ROOT/tests/run-tests.sh" >&2 || die "The tests failed: nothing is deployed"
 	# Waymaker as the manifest says, whatever was pushed since
 	WMOS_WAYMAKER_PIN="$(sed -n 's/^waymaker //p' "$WMOS_WORK_DIR/deploy-manifest")"
-	export WMOS_WAYMAKER_PIN
+	WMOS_WAYMAKER_PKGVER="$(waymaker_deploy_version "$WMOS_WAYMAKER_PIN")"
+	export WMOS_WAYMAKER_PIN WMOS_WAYMAKER_PKGVER
 	# not "build ... || return": that turns errexit off inside the whole build
 	for a in x86_64 i686; do
 		build_iso_for_arch "$a"
@@ -291,4 +304,5 @@ deploy() {
 	# what it is made of: the next deploy compares with it
 	cp "$WMOS_WORK_DIR/deploy-manifest" "$WMOS_OUT_DIR/waymaker-os-$WMOS_VERSION-MANIFEST"
 	deploy_publish "$commit"
+	waymaker_publish "$WMOS_WAYMAKER_PIN" x86_64 i686
 }
