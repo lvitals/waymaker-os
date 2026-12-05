@@ -519,6 +519,29 @@ printf '%s UTF-8\n' "$LOCALE" >>"$TARGET/etc/locale.gen"
 [[ "$LOCALE" == en_US.UTF-8 ]] || printf 'en_US.UTF-8 UTF-8\n' >>"$TARGET/etc/locale.gen"
 in_target locale-gen
 printf 'LANG=%s\n' "$LOCALE" >"$TARGET/etc/locale.conf"
+# The console (kbd) has no keymap for some XKB variants: one is made from the
+# nearest one, with what the variant changes, beside it (loadkeys finds its
+# includes there, mkinitcpio's sd-vconsole puts it in the initramfs).
+# br(thinkpad): the key where Right Ctrl is on ThinkPads' ABNT2 is / ? °.
+console_keymap_for_variant() {
+	local layout="${XKB_LAYOUT%%,*}" variant="${XKB_VARIANT%%,*}" base name
+	local dir="$TARGET/usr/share/kbd/keymaps/i386/qwerty"
+	case "$layout:$variant" in
+	br:thinkpad) base=br-abnt2 ;;
+	br:thinkpad_nodeadkeys) base=br-latin1-abnt2 ;;
+	*) return 0 ;;
+	esac
+	name="$base-thinkpad"
+	[[ -f "$dir/$base.map.gz" ]] || return 0
+	{
+		zcat "$dir/$base.map.gz"
+		printf '\n# Made by the installer of Waymaker OS: XKB br(%s), the key at Right Ctrl is / ? °\n' "$variant"
+		printf 'keycode  97 = slash question degree\n'
+		printf '\tcontrol keycode  97 = Delete\n\talt keycode  97 = Meta_slash\n'
+	} >"$dir/$name.map"
+	KEYMAP="$name"
+}
+[[ -z "$XKB_LAYOUT" ]] || console_keymap_for_variant
 printf 'KEYMAP=%s\nFONT=%s\n' "$KEYMAP" "$FONT" >"$TARGET/etc/vconsole.conf"
 # The same keyboard in the graphical session: what was chosen, or else what systemd's table says.
 if [[ -z "$XKB_LAYOUT" ]]; then
