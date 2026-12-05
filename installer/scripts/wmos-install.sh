@@ -534,6 +534,8 @@ mkdir -p "$TARGET/etc/X11/xorg.conf.d"
 	done
 	printf 'EndSection\n'
 } >"$TARGET/etc/X11/xorg.conf.d/00-keyboard.conf"
+# The text editor of the system (git, crontab, sudoedit, ...): Waymaker's, in the terminal.
+printf 'EDITOR=wmed\n' >>"$TARGET/etc/environment"
 printf '%s\n' "$NAME" >"$TARGET/etc/hostname"
 printf '127.0.0.1 localhost\n::1       localhost\n127.0.1.1 %s\n' "$NAME" >"$TARGET/etc/hosts"
 rm -f "$TARGET/etc/os-release"	# a link to the file of the package
