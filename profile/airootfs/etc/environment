@@ -3,4 +3,4 @@
 #
 # Syntax: simple "KEY=VAL" pairs on separate lines
 #
-EDITOR=wmed
+EDITOR=nano
