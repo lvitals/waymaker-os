@@ -354,6 +354,12 @@ done
 # The pacman.conf of the medium, with the downloads asked for.
 PACMAN_CONF=/tmp/wmos-pacman.conf
 sed "/^ParallelDownloads/d; s/^\[options\]/[options]\nParallelDownloads = $PARALLEL/" /etc/pacman.conf >"$PACMAN_CONF"
+# The files of packages not installed (menu entries not for the menu): the list of the medium
+NOEXTRACT=/etc/pacman.d/waymaker-noextract.conf
+[[ -f "$NOEXTRACT" ]] || NOEXTRACT="$SCRIPT_DIR/../profile/airootfs/etc/pacman.d/waymaker-noextract.conf"
+if [[ -f "$NOEXTRACT" ]] && ! grep -q "^Include = $NOEXTRACT\$" "$PACMAN_CONF"; then
+	sed -i "s|^\[options\]|[options]\nInclude = $NOEXTRACT|" "$PACMAN_CONF"
+fi
 if ! grep -q '^\[waymaker-local\]' "$PACMAN_CONF"; then
 	printf '\n[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://%s/repo/%s\n' "$SHARE" "$ARCH" >>"$PACMAN_CONF"
 fi
@@ -581,6 +587,12 @@ elif on multilib; then
 	sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' "$TARGET/etc/pacman.conf"
 fi
 cp /etc/pacman.d/mirrorlist "$TARGET/etc/pacman.d/mirrorlist"
+# The same files left out by the updates of the installed system
+if [[ -f "$NOEXTRACT" ]]; then
+	install -m 644 "$NOEXTRACT" "$TARGET/etc/pacman.d/waymaker-noextract.conf"
+	grep -q '^Include = /etc/pacman.d/waymaker-noextract.conf$' "$TARGET/etc/pacman.conf" ||
+		sed -i 's|^\[options\]|[options]\nInclude = /etc/pacman.d/waymaker-noextract.conf|' "$TARGET/etc/pacman.conf"
+fi
 
 # --- users ---
 progress 84 stage_users
