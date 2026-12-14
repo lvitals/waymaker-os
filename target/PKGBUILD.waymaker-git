@@ -8,7 +8,10 @@ arch=('x86_64' 'i686')
 url="https://github.com/lvitals/waymaker"
 license=('GPL-3.0-or-later')
 options=('!debug')
-depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'mesa' 'seatd' 'libsodium' 'libxcb')
+depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'mesa' 'seatd' 'libsodium' 'libxcb' 'openssl')
+optdepends=('gnupg: GnuPG keys in wmkeys'
+            'openssh: SSH keys in wmkeys'
+            'p11-kit: certificates in wmkeys')
 makedepends=('git' 'make' 'gcc')
 provides=('waymaker' 'libwings')
 conflicts=('waymaker')

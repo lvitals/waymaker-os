@@ -35,5 +35,6 @@ git
 bash-completion
 nano
 less
+openssh
 # Local Waymaker package
 waymaker-git
