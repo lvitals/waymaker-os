@@ -140,6 +140,8 @@ static void paint_bar(WMView *view, WMPainter *p, void *data)
 	WMSize size = WMGetViewSize(view);
 	WMFont *font = WMDefaultSystemFont(pg.app->scr);
 	int x[MAX_SEGMENTS], w[MAX_SEGMENTS], i, h = (int)size.height, fh = (int)WMFontHeight(font);
+	/* the soft look: the bar and its parts rounded; NeXTSTEP's square */
+	int r = WMInterfaceCornerRadius(pg.app->scr, WICSmall), rc = WMInterfaceCornerRadius(pg.app->scr, WICCard);
 
 	(void)data;
 	if (!pg.white) {
@@ -147,7 +149,11 @@ static void paint_bar(WMView *view, WMPainter *p, void *data)
 		pg.black = rgb(0x101010);
 		pg.used_color = rgb(0xF8F8BA);
 	}
-	WMPaintFillRect(p, WMSeparatorColor(pg.app->scr), 0, 0, size.width, size.height);
+	if (rc > 0) {
+		WMPaintFillRect(p, WMGrayColor(pg.app->scr), 0, 0, size.width, size.height);
+		WMPaintRoundRect(p, WMSeparatorColor(pg.app->scr), 0, 0, size.width, size.height, rc);
+	} else
+		WMPaintFillRect(p, WMSeparatorColor(pg.app->scr), 0, 0, size.width, size.height);
 	spread((int)size.width - 4, x, w);
 	for (i = 0; i < pg.count; i++) {
 		const DiskPart *s = &pg.seg[i];
@@ -157,7 +163,10 @@ static void paint_bar(WMView *view, WMPainter *p, void *data)
 		if (w[i] < 3)
 			continue;
 		/* the frame in the color of its file system, what is used inside */
-		WMPaintFillRect(p, color_of(s), left, 3, (unsigned)width, (unsigned)(h - 6));
+		if (r > 0)
+			WMPaintRoundRect(p, color_of(s), left, 3, width, h - 6, r);
+		else
+			WMPaintFillRect(p, color_of(s), left, 3, (unsigned)width, (unsigned)(h - 6));
 		if (!s->free) {
 			int inner = width - 8, used = 0;
 
@@ -165,12 +174,18 @@ static void paint_bar(WMView *view, WMPainter *p, void *data)
 				used = (int)((double)inner * (double)s->used / (double)s->size);
 			if (used > inner)
 				used = inner;
-			if (inner > 0)
+			if (inner > 0 && r > 0)
+				WMPaintRoundRect(p, pg.white, left + 4, 7, inner, h - 14, r / 2.0);
+			else if (inner > 0)
 				WMPaintFillRect(p, pg.white, left + 4, 7, (unsigned)inner, (unsigned)(h - 14));
-			if (used > 0)
+			if (used > 0 && r > 0)
+				WMPaintRoundRect(p, pg.used_color, left + 4, 7, used, h - 14, r / 2.0);
+			else if (used > 0)
 				WMPaintFillRect(p, pg.used_color, left + 4, 7, (unsigned)used, (unsigned)(h - 14));
 		}
-		if (i == pg.chosen)
+		if (i == pg.chosen && r > 0)
+			WMPaintRoundRectOutline(p, WMSelectedColor(pg.app->scr), left - 2, 1, width + 4, h - 2, r + 2, 2);
+		else if (i == pg.chosen)
 			for (k = 0; k < 2; k++)
 				WMPaintRect(p, WMSelectedColor(pg.app->scr), left - 2 + k, 1 + k, (unsigned)(width + 4 - 2 * k),
 					    (unsigned)(h - 2 - 2 * k));

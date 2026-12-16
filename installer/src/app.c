@@ -40,7 +40,7 @@ static void paint_sidebar(WMView *view, WMPainter *p, void *data)
 	WMFont *font = WMDefaultSystemFont(app->scr);
 	WMColor *text = WMTextColor(app->scr), *dim = WMSecondaryTextColor(app->scr);
 	WMColor *accent = WMAccentColor(app->scr), *on = WMSelectedTextColor(app->scr);
-	int fh = (int)WMFontHeight(font), i;
+	int fh = (int)WMFontHeight(font), i, radius = WMInterfaceCornerRadius(app->scr, WICSmall);
 
 	WMPaintFillRect(p, WMSidebarColor(app->scr), 0, 0, size.width, size.height);
 	WMPaintLine(p, WMSeparatorColor(app->scr), (int)size.width - 1, 0, (int)size.width - 1, (int)size.height);
@@ -54,9 +54,11 @@ static void paint_sidebar(WMView *view, WMPainter *p, void *data)
 		double cx = 28, cy = y + STEP_HEIGHT / 2.0;
 		char number[12];
 
-		if (current) {
+		/* the step shown: in the soft look a rounded mark inside the column, as a source list; else the whole row */
+		if (current && radius > 0)
+			WMPaintRoundRect(p, accent, 8, y + 2, (double)size.width - 17, STEP_HEIGHT - 4, radius);
+		else if (current)
 			WMPaintFillRect(p, accent, 0, y + 1, size.width - 1, STEP_HEIGHT - 2);
-		}
 		if (done) {
 			WMPaintCapsule(p, accent, cx, cy, cx, cy, MARK / 2.0);
 			WMPaintCapsule(p, on, cx - 4, cy, cx - 1, cy + 3.5, 1.1);
