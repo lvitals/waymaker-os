@@ -140,7 +140,7 @@ static void paint_bar(WMView *view, WMPainter *p, void *data)
 	WMSize size = WMGetViewSize(view);
 	WMFont *font = WMDefaultSystemFont(pg.app->scr);
 	int x[MAX_SEGMENTS], w[MAX_SEGMENTS], i, h = (int)size.height, fh = (int)WMFontHeight(font);
-	/* the soft look: the bar and its parts rounded; NeXTSTEP's square */
+	/* the soft look: the bar and its parts rounded; the classic look's square */
 	int r = WMInterfaceCornerRadius(pg.app->scr, WICSmall), rc = WMInterfaceCornerRadius(pg.app->scr, WICCard);
 
 	(void)data;
