@@ -31,9 +31,18 @@ run locales_en test -f installer/locales/en.txt
 run locales_pt test -f installer/locales/pt_BR.txt
 run packages_64 test -f profile/packages.x86_64
 run packages_32 test -f profile/packages.i686
+# the installer in Japanese needs its letters on the live medium
+run packages_japanese bash -c 'grep -qx otf-ipafont profile/packages.x86_64 && grep -qx otf-ipafont profile/packages.i686'
 # releng's scripts are copied: their modes too (.zlogin runs .automated_script.sh)
 run releng_permissions bash -c 'for f in /root/.automated_script.sh /usr/local/bin/livecd-sound; do grep -qF "[\"$f\"]=\"0:0:755\"" lib/build-iso.sh || exit 1; done'
 run i686_libxml2_legacy bash -c 'grep -qx libxml2-legacy profile/packages.i686 && grep -q "PKGS+=(libxml2-legacy)" installer/scripts/wmos-install.sh'
+# and the system installed in Japanese: the lines of the fonts, run as they are
+run install_japanese_font bash -c '
+  code="$(sed -n "/^case \"\$FONTS\" in/,/otf-ipafont/p" installer/scripts/wmos-install.sh)"
+  fonts() { local LOCALE="$1" FONTS="$2" PKGS=(); eval "$code"; echo "${PKGS[*]}"; }
+  [[ "$(fonts ja_JP.UTF-8 basic)" == otf-ipafont && "$(fonts ja_JP.UTF-8 emoji)" == "noto-fonts-emoji otf-ipafont" ]] &&
+    [[ "$(fonts ja_JP.UTF-8 all)" == "noto-fonts-emoji noto-fonts-cjk" && -z "$(fonts pt_BR.UTF-8 basic)" ]]
+'
 run target_pkgs test -f target/packages.waymaker
 chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh \
 	profile/airootfs/usr/bin/* 2>/dev/null || true

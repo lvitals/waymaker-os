@@ -76,6 +76,8 @@ libsodium
 xorg-xwayland
 noto-fonts
 ttf-dejavu
+# Japanese: the installer is in it too
+otf-ipafont
 pipewire
 pipewire-alsa
 pipewire-pulse

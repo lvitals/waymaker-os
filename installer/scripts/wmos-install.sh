@@ -335,6 +335,8 @@ case "$FONTS" in
 	emoji) PKGS+=(noto-fonts-emoji) ;;
 	all) PKGS+=(noto-fonts-emoji noto-fonts-cjk) ;;
 esac
+# a system in Japanese has letters to show it, whatever the fonts chosen
+if [[ "$LOCALE" == ja_* && "$FONTS" != all ]]; then PKGS+=(otf-ipafont); fi
 if [[ "$FONT" == ter-* ]]; then PKGS+=(terminus-font); fi
 if [[ "$BOOTLOADER" == grub ]]; then PKGS+=(grub); fi
 # other systems stay in the disks: they go to the menu
