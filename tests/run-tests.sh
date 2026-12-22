@@ -53,13 +53,14 @@ run no_de_choice bash -c '
   ! grep -Eiq "gnome|plasma|xfce|desktop environment selection" installer/src/pages.c
   grep -q "\"desktop\", \"waymaker\"" installer/src/config.c
 '
+# Every language has the texts of en.txt, no others, each as short as the installer keeps (VAL_LEN)
 run i18n_keys bash -c '
-  # Every key in en.txt should exist in pt_BR.txt
-  while IFS= read -r line; do
-    [[ "$line" =~ ^#|^$ ]] && continue
-    key="${line%%=*}"
-    grep -q "^${key}=" installer/locales/pt_BR.txt || { echo missing "$key"; exit 1; }
-  done < installer/locales/en.txt
+  keys() { sed -n "/^#/d; s/=.*//p" "$1" | sort; }
+  for f in installer/locales/*.txt; do
+    diff <(keys installer/locales/en.txt) <(keys "$f") >&2 || { echo "$f" >&2; exit 1; }
+    LC_ALL=C awk "!/^#/ && /=/ { n = length(\$0) - index(\$0, \"=\"); if (n < 1 || n > 255) { print FILENAME \": \" \$0; bad = 1 } }
+      END { exit bad }" "$f" >&2 || exit 1
+  done
 '
 
 # No mirror is written in the code: they come from the official lists.
