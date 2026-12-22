@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
 #include "i18n.h"
+#include "parts.h"
 #include "xkb.h"
 
 #include <stdio.h>
@@ -47,12 +48,14 @@ static void show_mine(void)
 	char text[160];
 	int i;
 
+	WMBeginListUpdate(kb.mine);
 	WMClearList(kb.mine);
 	for (i = 0; i < kb.count; i++) {
 		xkb_describe(&kb.chosen[i], text, sizeof text);
 		WMInsertListItem(kb.mine, i, text);
 	}
 	WMSelectListItem(kb.mine, kb.selected);
+	WMEndListUpdate(kb.mine);
 	show_variants();
 	/* there is always one */
 	wmos_enable_button(kb.remove, kb.count > 1);
@@ -173,14 +176,9 @@ static int in_options(const char *value)
 static WMPopUpButton *row(WMBox *box, const char *label, const WMOSOptions *o, const char *first, const char *value,
 			  WMAction *action)
 {
-	WMBox *line = WMCreateRowBox(box);
-	WMLabel *l = WMCreateLabel(line);
-	WMPopUpButton *p = WMCreatePopUpButton(line);
+	WMPopUpButton *p = WMCreatePopUpButton(box);
 	int i, sel = 0;
 
-	WMSetLabelText(l, tr(label));
-	WMSetWidgetPreferredSize(l, (unsigned)WMLettersWidth(WMDefaultSystemFont(kb.app->scr), 20), 0);
-	WMAddBoxWidget(line, l, False, False);
 	WMAddPopUpButtonItem(p, tr(first));
 	for (i = 0; i < o->count; i++) {
 		WMAddPopUpButtonItem(p, o->items[i].label);
@@ -190,26 +188,14 @@ static WMPopUpButton *row(WMBox *box, const char *label, const WMOSOptions *o, c
 	WMSetPopUpButtonSelectedItem(p, sel);
 	WMSetPopUpButtonAction(p, action, NULL);
 	WMSetWidgetPreferredSize(p, 160, 0);
-	WMAddBoxWidget(line, p, True, False);
-	WMAddBoxWidget(box, line, False, True);
+	WMAddFormRow(box, tr(label), p, True);
 	return p;
-}
-
-static WMButton *button(WMBox *col, const char *text, WMAction *action)
-{
-	WMButton *b = WMCreateButton(col, WBTMomentaryPush);
-
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, NULL);
-	WMAddBoxWidget(col, b, False, True);
-	return b;
 }
 
 static void heading(WMBox *box, const char *text)
 {
-	WMLabel *l = WMCreateLabel(box);
+	WMLabel *l = WMCreateLabelWithText(box, tr(text));
 
-	WMSetLabelText(l, tr(text));
 	WMSetLabelFont(l, kb.app->bold_font);
 	WMAddBoxWidget(box, l, False, True);
 }
@@ -217,23 +203,19 @@ static void heading(WMBox *box, const char *text)
 /* a list, and the column of what is done to it */
 static WMList *list(WMBox *box, WMBox **col, unsigned height, Bool grows)
 {
-	WMBox *line = WMCreateRowBox(box);
+	WMBox *line = WMAddBoxRow(box, grows);
 	WMList *l = WMCreateList(line);
 
 	WMSetWidgetPreferredSize(l, 160, height);
 	WMAddBoxWidget(line, l, True, True);
-	*col = WMCreateColumnBox(line);
+	*col = WMAddBoxColumn(line, False);
 	WMSetWidgetPreferredSize(*col, (unsigned)WMLettersWidth(WMDefaultSystemFont(kb.app->scr), 26), 0);
-	WMAddBoxWidget(line, *col, False, True);
-	WMAddBoxWidget(box, line, grows, True);
 	return l;
 }
 
 void wmos_keyboard_build(WMOSApp *app, WMBox *box)
 {
-	WMBox *col, *line;
-	WMLabel *l;
-	WMTextField *t;
+	WMBox *col;
 	int i;
 
 	kb.app = app;
@@ -254,8 +236,8 @@ void wmos_keyboard_build(WMOSApp *app, WMBox *box)
 	heading(box, "kbd_mine");
 	kb.mine = list(box, &col, 88, False);
 	WMSetListAction(kb.mine, mine_chosen, NULL);
-	kb.remove = button(col, "kbd_remove", do_remove);
-	kb.up = button(col, "kbd_up", do_up);
+	kb.remove = wmos_button(col, "kbd_remove", do_remove, NULL, False, True);
+	kb.up = wmos_button(col, "kbd_up", do_up, NULL, False, True);
 	kb.variant = WMCreatePopUpButton(col);
 	WMSetPopUpButtonAction(kb.variant, variant_chosen, NULL);
 	WMAddBoxWidget(col, kb.variant, False, True);
@@ -265,20 +247,13 @@ void wmos_keyboard_build(WMOSApp *app, WMBox *box)
 	WMSetListDoubleAction(kb.all, do_add, NULL);
 	for (i = 0; i < kb.layouts.count; i++)
 		WMInsertListItem(kb.all, i, kb.layouts.items[i].label);
-	kb.add = button(col, "kbd_add", do_add);
+	kb.add = wmos_button(col, "kbd_add", do_add, NULL, False, True);
 
 	row(box, "kbd_model", &kb.models, "kbd_system", wmos_get(&app->cfg, "xkb_model"), model_chosen);
 	switch_pop = row(box, "kbd_switch", &kb.switches, "none", NULL, option_chosen);
 	compose_pop = row(box, "kbd_compose", &kb.composes, "none", NULL, option_chosen);
 
-	line = WMCreateRowBox(box);
-	l = WMCreateLabel(line);
-	WMSetLabelText(l, tr("kbd_try"));
-	WMSetWidgetPreferredSize(l, (unsigned)WMLettersWidth(WMDefaultSystemFont(app->scr), 20), 0);
-	WMAddBoxWidget(line, l, False, False);
-	t = WMCreateTextField(line);
-	WMAddBoxWidget(line, t, True, True);
-	WMAddBoxWidget(box, line, False, True);
+	WMAddFormRow(box, tr("kbd_try"), WMCreateTextField(box), True);
 	show_mine();
 	xkb_apply_live(&app->cfg);
 }

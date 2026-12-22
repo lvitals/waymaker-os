@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "app.h"
 #include "i18n.h"
+#include "parts.h"
 #include "software.h"
 
 #include <stdio.h>
@@ -90,30 +91,6 @@ static WMPixmap *icon_of(int item)
 
 /* --- drawing --- */
 
-/* as much of a text as there is room for, whole letters of UTF-8 */
-static void paint_text(WMPainter *p, WMFont *font, WMColor *color, int x, int y, const char *text, int room)
-{
-	char cut[400];
-	size_t n = strlen(text);
-
-	if (n >= sizeof cut - 4)
-		n = sizeof cut - 5;
-	while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80)
-		n--;
-	if (WMWidthOfString(font, text, (int)n) <= room && !text[n]) {
-		WMPaintString(p, font, color, x, y, text, (int)n);
-		return;
-	}
-	room -= WMWidthOfString(font, "…", 3);
-	while (n > 0 && WMWidthOfString(font, text, (int)n) > room)
-		do
-			n--;
-		while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80);
-	memcpy(cut, text, n);
-	memcpy(cut + n, "…", 4);
-	WMPaintString(p, font, color, x, y, cut, (int)strlen(cut));
-}
-
 static int action_width(void)
 {
 	WMFont *f = WMDefaultSystemFont(pg.app->scr);
@@ -165,8 +142,8 @@ static void draw(WMPainter *p, int item, int state, WMRect *r, int right, const 
 			      cy - fh / 2, letter, 1);
 	}
 	x += ICON + 10;
-	paint_text(p, pg.app->bold_font, fg, x, top, it->name, w - (x - r->pos.x) - right - 6);
-	paint_text(p, font, dim, x, top + fh, *summary ? summary : it->package, w - (x - r->pos.x) - right - 6);
+	wmos_paint_cut(p, pg.app->bold_font, fg, x, top, it->name, w - (x - r->pos.x) - right - 6);
+	wmos_paint_cut(p, font, dim, x, top + fh, *summary ? summary : it->package, w - (x - r->pos.x) - right - 6);
 	if (mark >= 0)
 		paint_mark(p, mark == 1 ? done : fg, r->pos.x + w - right + 4, cy, mark);
 	if (action)
@@ -244,14 +221,16 @@ static void show_total(void)
 static void show_added(void)
 {
 	const Software *s = software();
-	int i, top = WMGetListPosition(pg.added), sel = WMGetListSelectedItemRow(pg.added);
+	int i, sel = WMGetListSelectedItemRow(pg.added);
 
+	WMBeginListUpdate(pg.added);
 	WMClearList(pg.added);
 	for (i = 0; i < s->added_count; i++)
-		WMInsertListItem(pg.added, i, s->items[s->added[i]].name);
-	if (sel >= 0 && s->added_count)
+		WMSetListItemKey(WMInsertListItem(pg.added, i, s->items[s->added[i]].name), s->items[s->added[i]].package);
+	WMEndListUpdate(pg.added);
+	/* the one chosen was taken away: the next one */
+	if (sel >= 0 && s->added_count && WMGetListSelectedItemRow(pg.added) < 0)
 		WMSelectListItem(pg.added, sel < s->added_count ? sel : s->added_count - 1);
-	WMSetListPosition(pg.added, top < s->added_count ? top : 0);
 }
 
 static void show_results(void)
@@ -386,12 +365,11 @@ static void released(WMEvent *event, void *data)
 		drop(selected_added());
 }
 
-static void typed(void *observer, WMNotification *n)
+static void typed(WMWidget *w, void *data)
 {
-	char *t = WMGetTextFieldText(pg.search);
+	char *t = WMGetTextFieldText((WMTextField *)w);
 
-	(void)observer;
-	(void)n;
+	(void)data;
 	snprintf(pg.text, sizeof pg.text, "%s", t ? t : "");
 	if (t)
 		wfree(t);
@@ -438,19 +416,10 @@ static WMList *list(WMBox *box, WMListDrawProc *proc, WMAction *twice)
 	return l;
 }
 
-static WMButton *button(WMBox *box, const char *text, WMAction *action)
-{
-	WMButton *b = WMCreateButton(box, WBTMomentaryPush);
-
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, NULL);
-	WMAddBoxWidget(box, b, False, True);
-	return b;
-}
-
 void wmos_software_build(WMOSApp *app, WMBox *box)
 {
 	WMBox *line, *both, *left, *right;
+	const char *names[COUNT(groups)];
 	int i;
 
 	pg.app = app;
@@ -458,42 +427,39 @@ void wmos_software_build(WMOSApp *app, WMBox *box)
 	if (!pg.good)
 		pg.good = WMCreateRGBColor(app->scr, 0x3500, 0xa800, 0x5400, False);
 
-	line = WMCreateRowBox(box);
+	line = WMAddBoxRow(box, False);
 	pg.search = WMCreateTextField(line);
 	WMSetTextFieldPlaceholder(pg.search, tr("sw_search"));
 	WMSetTextFieldText(pg.search, pg.text);
-	WMAddNotificationObserver(typed, &pg, WMTextDidChangeNotification, pg.search);
+	WMSetTextFieldAction(pg.search, typed, NULL);
 	WMCreateEventHandler(WMWidgetView(pg.search), KeyPressMask, search_key, NULL);
 	WMAddBoxWidget(line, pg.search, True, True);
 	pg.group = WMCreatePopUpButton(line);
 	for (i = 0; i < COUNT(groups); i++)
-		WMAddPopUpButtonItem(pg.group, tr(groups[i][0]));
+		names[i] = tr(groups[i][0]);
+	WMAddPopUpButtonItems(pg.group, names, COUNT(groups));
 	WMSetPopUpButtonSelectedItem(pg.group, pg.chosen_group);
 	WMSetPopUpButtonAction(pg.group, group_chosen, NULL);
 	WMAddBoxWidget(line, pg.group, False, False);
-	WMAddBoxWidget(box, line, False, True);
 
-	both = WMCreateRowBox(box);
-	WMSetBoxSpacing(both, 12);
-	left = WMCreateColumnBox(both);
+	both = WMAddBoxRow(box, True);
+	WMSetBoxSpacing(both, WMLargeSpacing);
+	left = WMAddBoxColumn(both, True);
 	WMSetWidgetPreferredSize(left, 350, 0);
-	WMAddBoxWidget(both, left, True, True);
-	right = WMCreateColumnBox(both);
+	right = WMAddBoxColumn(both, False);
 	WMSetWidgetPreferredSize(right, 240, 0);
-	WMAddBoxWidget(both, right, False, True);
 
 	pg.message = WMCreateLabel(left);
 	WMSetLabelFont(pg.message, app->bold_font);
 	WMAddBoxWidget(left, pg.message, False, True);
 	pg.results = list(left, draw_result, do_add);
-	pg.add = button(left, "sw_add", do_add);
+	pg.add = wmos_button(left, "sw_add", do_add, NULL, False, True);
 
 	pg.heading = WMCreateLabel(right);
 	WMSetLabelFont(pg.heading, app->bold_font);
 	WMAddBoxWidget(right, pg.heading, False, True);
 	pg.added = list(right, draw_added, do_remove);
-	pg.remove = button(right, "sw_remove", do_remove);
-	WMAddBoxWidget(box, both, True, True);
+	pg.remove = wmos_button(right, "sw_remove", do_remove, NULL, False, True);
 
 	pg.total = WMCreateLabel(box);
 	WMSetLabelTextColor(pg.total, WMSecondaryTextColor(app->scr));
@@ -510,7 +476,6 @@ void wmos_software_close(WMOSApp *app)
 {
 	(void)app;
 	software_stop();
-	WMRemoveNotificationObserver(&pg);
 	if (pg.flash)
 		WMDeleteTimerHandler(pg.flash);
 	pg.flash = NULL;

@@ -701,8 +701,8 @@ if [[ -f "$ROOT/vendor/waymaker/libwings/libwings.a" ]]; then
 		export PATH="$d/bin:$PATH"; WMOS_FAKE_DISKS="$d/disks" WMOS_INSTALL_SCRIPT="$d/i" timeout 60 installer/test_ui >&2 || exit 1
 		sleep 1; [[ ! -e "$d/rebooted" ]]'
 	run ui_keyboard bash -c "$ui_run"
-	# a laptop: Wi-Fi alone, the page made for the cable first
-	run ui_wifi_only env FAKE_NMCLI_LAPTOP=1 bash -c "$ui_run"
+	# a small laptop: Wi-Fi alone, the page made for the cable first; 600 lines of screen
+	run ui_wifi_only env FAKE_NMCLI_LAPTOP=1 TEST_SCREEN_HEIGHT=600 bash -c "$ui_run"
 	run face_png bash -c 'f="$(mktemp)"; installer/wmos-installer --face astronaut "$f" && [[ "$(head -c 4 "$f" | tail -c 3)" == PNG ]] || exit 1
 		! installer/wmos-installer --face ../astronaut "$f" && ! installer/wmos-installer --face nothing "$f"; r=$?; rm -f "$f"; exit $r'
 	run list_langs installer/wmos-installer --list-langs

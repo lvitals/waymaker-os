@@ -146,13 +146,19 @@ static void key_then(unsigned k, int ms)
 
 int main(int argc, char **argv)
 {
+	/* TEST_SCREEN_HEIGHT: a small screen */
+	const char *tall = getenv("TEST_SCREEN_HEIGHT");
+	int height = tall ? atoi(tall) : 768;
 	int i, page;
 
 	WMInitializeApplication("WMOSInstallerTest", &argc, argv);
 	wmos_config_init(&app.cfg);
 	wmos_i18n_set_language("en");
-	app.scr = WMCreateScreen(WMCreateHeadlessBackend(1024, 768));
+	app.scr = WMCreateScreen(WMCreateHeadlessBackend(1024, height));
 	wmos_app_open(&app);
+	/* the room the compositor says there is */
+	W_ViewSurface(WMWidgetView(app.win))->boundsWidth = 1024;
+	W_ViewSurface(WMWidgetView(app.win))->boundsHeight = height;
 	settle(10);
 
 	check(strcmp(here(), "language") == 0, "starts on the language");
@@ -185,6 +191,35 @@ int main(int argc, char **argv)
 	settle(80);
 	go_on();
 	check(strcmp(here(), "connection") == 0, "without the Internet it does not go on");
+	/* the laptop: a protected network, and an open one */
+	if (getenv("FAKE_NMCLI_LAPTOP")) {
+		WMWidget *field = wmos_net_widget("password");
+
+		check(!tab_to(field), "no password to type before a network is chosen");
+		check(tab_to(wmos_net_widget("list")), "Tab reaches the networks");
+		key(WK_Down, "");
+		check(wmos_net_widget("password") == field && focused(wmos_net_widget("list")),
+		      "choosing a network keeps the page and the keys");
+		check(tab_to(field), "a protected network asks for its password");
+		type("abc");
+		/* the list read again: what is typed stays */
+		settle(80);
+		{
+			char *t = WMGetTextFieldText(field);
+
+			check(focused(field) && strcmp(t, "abc") == 0, "the password typed outlives a new reading");
+			wfree(t);
+		}
+		tab_to(wmos_net_widget("list"));
+		key(WK_Down, "");
+		check(!tab_to(field), "an open network asks for none");
+		check(tab_to(wmos_net_widget("hidden")), "Tab reaches the hidden network");
+		key(WK_space, " ");
+		check(focused(wmos_net_widget("hidden")) && tab_to(field), "a hidden network asks for its password");
+		tab_to(wmos_net_widget("hidden"));
+		key(WK_space, " ");
+		check(!tab_to(field), "and no more when it is not hidden");
+	}
 	if (getenv("TEST_ONLINE_FILE"))
 		fclose(fopen(getenv("TEST_ONLINE_FILE"), "w"));
 	for (i = 0; i < 1500 && net_state()->online != 1; i++)
@@ -196,12 +231,14 @@ int main(int argc, char **argv)
 	for (i = 0; i < 300 && disks_state() == DisksLoading; i++)
 		settle(1);
 	check(disks_state() == DisksReady && disks_count() == 4, "the disks are read");
+	check((int)WMWidgetHeight(app.win) <= height, "the storage fits the screen");
 	go_on();
 	check(strcmp(here(), "storage") == 0 && disks_pending(NULL, 0) == 0, "without a place for the system it does not go on");
 	check(!tab_to(wmos_disk_widget("luks_password")), "no password to type without encryption");
 	check(tab_to(wmos_disk_widget("encrypt")), "Tab reaches encryption");
 	key(WK_space, " ");
 	check(wmos_on(&app.cfg, "encrypt"), "Space switches encryption on");
+	check((int)WMWidgetHeight(app.win) <= height, "it still fits with the password shown");
 	check(disk_auto(0, &app.cfg, wmos_has_uefi(), 1) == NULL, "beside Windows, encrypted");
 	go_on();
 	check(strcmp(here(), "storage") == 0, "an empty disk password does not go on");
@@ -273,6 +310,10 @@ int main(int argc, char **argv)
 	      wmos_is(&app.cfg, "disk_device", "/dev/sda"), "the plan is kept");
 	go_on();
 	check(strcmp(here(), "users") == 0, "a user without a name does not go on");
+	WMSetLabelText(app.error, wmos_i18n_tr("bad_username"));
+	settle(2);
+	check(WMWidgetHeight(app.error) >= WMGetLabelTextHeight(app.error, WMWidgetWidth(app.error)) &&
+	      WMWidgetHeight(app.error) >= 2 * WMFontHeight(app.bold_font), "a long problem is said whole, in more lines");
 	/* as a person: the full name makes the login */
 	WMSetFocusToWidget(app.next);
 	for (i = 0; i < 40 && !(WMGetFocusedView(app.win) && wmos_users_is_name(WMWidgetOfView(WMGetFocusedView(app.win)))); i++)

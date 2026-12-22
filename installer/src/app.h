@@ -105,6 +105,8 @@ void wmos_net_close(WMOSApp *app);
 const char *wmos_net_check(WMOSApp *app);
 void wmos_net_summary(WMOSApp *app, char *buf, size_t size);
 int wmos_net_field(WMTextField *t);
+/* "list", "password", "hidden"; NULL when the page has none (the cable) */
+WMWidget *wmos_net_widget(const char *key);
 /* keyboard_page.c */
 void wmos_keyboard_build(WMOSApp *app, WMBox *box);
 void wmos_keyboard_close(WMOSApp *app);

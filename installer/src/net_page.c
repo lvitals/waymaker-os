@@ -3,6 +3,7 @@
 #include "app.h"
 #include "i18n.h"
 #include "net.h"
+#include "parts.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -15,16 +16,15 @@ static struct {
 	WMOSApp *app;
 	WMLabel *status, *message, *details;
 	WMList *list;
-	WMButton *connect, *disconnect, *forget, *rescan, *radio;
+	WMButton *connect, *disconnect, *forget, *rescan, *radio, *hidden_button;
 	WMTextField *name, *password;
-	WMLabel *name_label, *password_label;
+	WMBox *name_row, *password_row, *show_row;	/* of Wi-Fi, shown when they are asked for */
 	int wifi;	/* what is shown: Wi-Fi, or the cable */
 	int built_wifi;	/* what the widgets of the page were made for */
 	int chosen;	/* the user chose it */
 	int hidden, show_password;
 	char ssid[128];	/* the network selected, kept while the list changes */
 	char device[32];
-	int password_shown;
 	char text[320];	/* the last message */
 } np;
 
@@ -116,6 +116,27 @@ static void draw_row(WMList *l, int index, WMPainter *p, char *text, int state, 
 }
 
 /* --- what is shown, from what was read --- */
+
+/* another network, or none asks for it any more */
+static void clear_password(void)
+{
+	if (np.password)
+		WMSetTextFieldText(np.password, "");
+}
+
+/* the name of a hidden network, and the password of one that asks for it */
+static void show_fields(void)
+{
+	if (!np.wifi)
+		return;
+	if (!wants_password())
+		clear_password();
+	WMSetButtonSelected(np.hidden_button, np.hidden);
+	wmos_show(np.app, np.name_row, np.hidden);
+	wmos_show(np.app, np.password_row, wants_password());
+	wmos_show(np.app, np.show_row, wants_password());
+}
+
 static void show_buttons(void)
 {
 	const NetState *s = net_state();
@@ -139,7 +160,7 @@ static void show_state(void *data)
 {
 	const NetState *s = net_state();
 	char text[512];
-	int i, k = 0, sel = -1, top;
+	int i, k = 0, sel = -1;
 
 	(void)data;
 	/* the page is made again for the other kind: its widgets are not those yet */
@@ -156,13 +177,9 @@ static void show_state(void *data)
 			return;
 		}
 	}
-	/* what was found gives the choice of the two, its controls */
-	if (np.password_shown != wants_password()) {
-		wmos_rebuild_later(np.app);
-		return;
-	}
+	show_fields();
 	WMSetLabelText(np.status, tr(s->online == 1 ? "net_online" : s->online == 0 ? "net_offline" : "net_checking"));
-	top = WMGetListPosition(np.list);
+	WMBeginListUpdate(np.list);
 	WMClearList(np.list);
 	if (np.wifi) {
 		for (i = 0; i < s->network_count; i++) {
@@ -183,8 +200,7 @@ static void show_state(void *data)
 	}
 	if (sel >= 0)
 		WMSelectListItem(np.list, sel);
-	if (top < k)
-		WMSetListPosition(np.list, top);
+	WMEndListUpdate(np.list);
 	if (np.radio)
 		WMSetButtonSelected(np.radio, s->radio);
 	text[0] = '\0';
@@ -211,6 +227,8 @@ static void say(const char *text)
 static void done(const char *problem, void *data)
 {
 	(void)data;
+	if (!np.message)
+		return;	/* it ended after the page was left */
 	say(problem);
 	show_buttons();
 }
@@ -227,6 +245,8 @@ static void row_chosen(WMWidget *w, void *data)
 	if (np.wifi) {
 		if (row >= s->network_count)
 			return;
+		if (np.hidden || strcmp(np.ssid, s->networks[row].ssid))
+			clear_password();
 		snprintf(np.ssid, sizeof np.ssid, "%s", s->networks[row].ssid);
 		np.hidden = 0;
 	} else {
@@ -252,7 +272,7 @@ static void do_connect(WMWidget *w, void *data)
 	if (!np.wifi) {
 		net_connect_device(d->name, done, NULL);
 	} else {
-		if (np.password)
+		if (wants_password())
 			password = WMGetTextFieldText(np.password);
 		if (np.hidden)
 			name = WMGetTextFieldText(np.name);
@@ -325,7 +345,8 @@ static void hidden_switched(WMWidget *w, void *data)
 {
 	(void)data;
 	np.hidden = WMGetButtonSelected((WMButton *)w) != 0;
-	wmos_rebuild_later(np.app);
+	clear_password();
+	show_state(NULL);
 }
 
 static void show_switched(WMWidget *w, void *data)
@@ -336,41 +357,12 @@ static void show_switched(WMWidget *w, void *data)
 }
 
 /* --- the page --- */
-static WMButton *button(WMBox *line, const char *text, WMAction *action, void *data)
+static WMTextField *field(WMBox *box, const char *label, int secure, WMBox **row)
 {
-	WMButton *b = WMCreateButton(line, WBTMomentaryPush);
+	WMTextField *t = WMCreateTextField(box);
 
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, data);
-	WMSetViewAcceptsFocus(WMWidgetView(b), True);
-	WMAddBoxWidget(line, b, False, False);
-	return b;
-}
-
-static WMButton *toggle(WMBox *line, int type, const char *text, int on, WMAction *action, void *data)
-{
-	WMButton *b = WMCreateButton(line, type);
-
-	WMSetButtonText(b, tr(text));
-	WMSetButtonSelected(b, on);
-	WMSetButtonAction(b, action, data);
-	WMSetViewAcceptsFocus(WMWidgetView(b), True);
-	WMAddBoxWidget(line, b, False, False);
-	return b;
-}
-
-static WMTextField *field(WMBox *box, const char *label, int secure)
-{
-	WMBox *line = WMCreateRowBox(box);
-	WMLabel *l = WMCreateLabel(line);
-	WMTextField *t = WMCreateTextField(line);
-
-	WMSetLabelText(l, tr(label));
-	WMSetWidgetPreferredSize(l, (unsigned)WMLettersWidth(WMDefaultSystemFont(np.app->scr), 16), 0);
-	WMAddBoxWidget(line, l, False, False);
 	WMSetTextFieldSecure(t, secure != 0);
-	WMAddBoxWidget(line, t, True, True);
-	WMAddBoxWidget(box, line, False, True);
+	*row = WMAddFormRow(box, tr(label), t, True);
 	return t;
 }
 
@@ -388,23 +380,24 @@ static WMLabel *label(WMBox *box, int dim)
 void wmos_net_build(WMOSApp *app, WMBox *box)
 {
 	WMBox *line;
-	WMButton *cable, *wifi;
+	WMButton *cable, *wifi, *b;
 
 	np.app = app;
 	np.built_wifi = np.wifi;
 	np.radio = NULL;
 	np.name = np.password = NULL;
-	np.forget = np.rescan = NULL;
+	np.forget = np.rescan = np.hidden_button = NULL;
 
-	line = WMCreateRowBox(box);
-	cable = toggle(line, WBTRadio, "net_cable", !np.wifi, kind_chosen, NULL);
-	wifi = toggle(line, WBTRadio, "Wi-Fi", np.wifi, kind_chosen, app);
+	line = WMAddBoxRow(box, False);
+	cable = wmos_toggle(line, WBTRadio, "net_cable", !np.wifi, kind_chosen, NULL);
+	WMAddBoxWidget(line, cable, False, False);
+	wifi = wmos_toggle(line, WBTRadio, "Wi-Fi", np.wifi, kind_chosen, app);
+	WMAddBoxWidget(line, wifi, False, False);
 	WMGroupButtons(cable, wifi);
 	np.status = WMCreateLabel(line);
 	WMSetLabelFont(np.status, app->bold_font);
 	WMSetLabelTextAlignment(np.status, WARight);
 	WMAddBoxWidget(line, np.status, True, True);
-	WMAddBoxWidget(box, line, False, True);
 
 	np.list = WMCreateList(box);
 	WMSetListUserDrawProc(np.list, draw_row);
@@ -413,27 +406,23 @@ void wmos_net_build(WMOSApp *app, WMBox *box)
 	WMSetListDoubleAction(np.list, do_connect, NULL);
 	WMAddBoxWidget(box, np.list, True, True);
 
-	np.password_shown = wants_password();
-	if (np.wifi && np.hidden)
-		np.name = field(box, "net_name", 0);
-	if (np.password_shown) {
-		np.password = field(box, "net_password", !np.show_password);
-		line = WMCreateRowBox(box);
-		toggle(line, WBTSwitch, "show_passwords", np.show_password, show_switched, NULL);
-		WMAddBoxWidget(box, line, False, True);
-	}
 	if (np.wifi) {
-		line = WMCreateRowBox(box);
-		np.radio = toggle(line, WBTSwitch, "net_radio", net_state()->radio, do_radio, NULL);
-		toggle(line, WBTSwitch, "net_hidden", np.hidden, hidden_switched, NULL);
-		WMAddBoxWidget(box, line, False, True);
+		np.name = field(box, "net_name", 0, &np.name_row);
+		np.password = field(box, "net_password", !np.show_password, &np.password_row);
+		b = wmos_toggle(box, WBTSwitch, "show_passwords", np.show_password, show_switched, NULL);
+		np.show_row = WMAddFormRow(box, "", b, True);
+		line = WMAddBoxRow(box, False);
+		np.radio = wmos_toggle(line, WBTSwitch, "net_radio", net_state()->radio, do_radio, NULL);
+		WMAddBoxWidget(line, np.radio, False, False);
+		np.hidden_button = wmos_toggle(line, WBTSwitch, "net_hidden", np.hidden, hidden_switched, NULL);
+		WMAddBoxWidget(line, np.hidden_button, False, False);
 	}
-	line = WMCreateRowBox(box);
-	np.connect = button(line, "net_connect", do_connect, NULL);
-	np.disconnect = button(line, "net_disconnect", do_disconnect, NULL);
+	line = WMCreateWrapBox(box);
+	np.connect = wmos_button(line, "net_connect", do_connect, NULL, False, False);
+	np.disconnect = wmos_button(line, "net_disconnect", do_disconnect, NULL, False, False);
 	if (np.wifi) {
-		np.forget = button(line, "net_forget", do_forget, NULL);
-		np.rescan = button(line, "net_rescan", do_rescan, NULL);
+		np.forget = wmos_button(line, "net_forget", do_forget, NULL, False, False);
+		np.rescan = wmos_button(line, "net_rescan", do_rescan, NULL, False, False);
 	}
 	WMAddBoxWidget(box, line, False, True);
 	np.details = label(box, 1);
@@ -446,6 +435,9 @@ void wmos_net_close(WMOSApp *app)
 {
 	(void)app;
 	net_stop();
+	/* a field of another page may be made where these were: Return in it is not theirs */
+	np.name = np.password = NULL;
+	np.message = NULL;
 }
 
 const char *wmos_net_check(WMOSApp *app)
@@ -466,6 +458,12 @@ void wmos_net_summary(WMOSApp *app, char *buf, size_t size)
 		if (net_connected(&s->devices[i]))
 			d = &s->devices[i];
 	snprintf(buf, size, "%s:  %s", tr("connection"), d ? d->connection : tr("net_connected"));
+}
+
+WMWidget *wmos_net_widget(const char *key)
+{
+	return strcmp(key, "list") == 0 ? (WMWidget *)np.list : strcmp(key, "password") == 0 ? (WMWidget *)np.password :
+		strcmp(key, "hidden") == 0 ? (WMWidget *)np.hidden_button : NULL;
 }
 
 /* Return in a field of this page connects, not goes on */

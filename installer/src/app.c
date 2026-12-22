@@ -5,8 +5,7 @@
 #include "disks.h"
 #include "hostname.h"
 #include "i18n.h"
-
-#include <WINGs/WBackend.h>
+#include "parts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,11 +17,13 @@
 #define tr wmos_i18n_tr
 #define WIN_WIDTH 860
 #define WIN_HEIGHT 560
-#define SIDE_WIDTH 220
+#define SIDE_TEXT 48	/* where the names of the steps start */
+#define SIDE_MARGIN 20	/* and what is left after the longest */
 #define SIDE_ICON 72
 #define ASK_WAIT_MS 1000
-#define STEP_TOP 124
-#define STEP_HEIGHT 28
+#define ICON_TOP 12
+#define NAME_GAP 8	/* the icon, the name of the system, the steps */
+#define STEP_GAP 12	/* a step: its line of text and this much */
 #define MARK 20
 
 static void show_page(WMOSApp *app);
@@ -33,6 +34,42 @@ static void paint_centered(WMPainter *p, WMFont *font, WMColor *c, int x, int y,
 	WMPaintString(p, font, c, x + (w - WMWidthOfString(font, s, (int)strlen(s))) / 2, y, s, (int)strlen(s));
 }
 
+static int line_height(WMOSApp *app)
+{
+	return (int)WMFontHeight(app->bold_font);
+}
+
+static int step_height(WMOSApp *app)
+{
+	return line_height(app) + STEP_GAP;
+}
+
+static int steps_top(WMOSApp *app)
+{
+	return ICON_TOP + SIDE_ICON + NAME_GAP + line_height(app) + 2 * NAME_GAP;
+}
+
+/* as wide as the longest step in this language, in the letters of the step shown */
+static WMSize sidebar_size(WMWidget *w)
+{
+	WMOSApp *app = WMGetHangedData(w);
+	int i, widest = 0;
+	WMSize size;
+
+	for (i = 0; i < wmos_page_count; i++) {
+		const char *s = tr(wmos_pages[i].id);
+		int width = WMWidthOfString(app->bold_font, s, (int)strlen(s));
+
+		if (width > widest)
+			widest = width;
+	}
+	size.width = (unsigned)(SIDE_TEXT + widest + SIDE_MARGIN);
+	size.height = (unsigned)(steps_top(app) + wmos_page_count * step_height(app) + ICON_TOP);
+	return size;
+}
+
+static const WMMeasureProcs sidebar_measure = { NULL, sidebar_size, NULL };
+
 static void paint_sidebar(WMView *view, WMPainter *p, void *data)
 {
 	WMOSApp *app = data;
@@ -40,35 +77,35 @@ static void paint_sidebar(WMView *view, WMPainter *p, void *data)
 	WMFont *font = WMDefaultSystemFont(app->scr);
 	WMColor *text = WMTextColor(app->scr), *dim = WMSecondaryTextColor(app->scr);
 	WMColor *accent = WMAccentColor(app->scr), *on = WMSelectedTextColor(app->scr);
-	int fh = (int)WMFontHeight(font), i, radius = WMInterfaceCornerRadius(app->scr, WICSmall);
+	int fh = (int)WMFontHeight(font), top = steps_top(app), step = step_height(app), i, radius = WMInterfaceCornerRadius(app->scr, WICSmall);
 
 	WMPaintFillRect(p, WMSidebarColor(app->scr), 0, 0, size.width, size.height);
 	WMPaintLine(p, WMSeparatorColor(app->scr), (int)size.width - 1, 0, (int)size.width - 1, (int)size.height);
 	if (app->icon)
-		WMPaintPixmap(p, app->icon, ((int)size.width - SIDE_ICON) / 2, 12);
-	paint_centered(p, app->bold_font, text, 0, 92, (int)size.width, "Waymaker OS");
+		WMPaintPixmap(p, app->icon, ((int)size.width - SIDE_ICON) / 2, ICON_TOP);
+	paint_centered(p, app->bold_font, text, 0, ICON_TOP + SIDE_ICON + NAME_GAP, (int)size.width, "Waymaker OS");
 
 	for (i = 0; i < wmos_page_count; i++) {
-		int y = STEP_TOP + i * STEP_HEIGHT, current = i == app->page && !app->installing;
+		int y = top + i * step, current = i == app->page && !app->installing;
 		int done = i < app->page || app->installing;
-		double cx = 28, cy = y + STEP_HEIGHT / 2.0;
+		double cx = 28, cy = y + step / 2.0;
 		char number[12];
 
 		/* the step shown: in the soft look a rounded mark inside the column, as a source list; else the whole row */
 		if (current && radius > 0)
-			WMPaintRoundRect(p, accent, 8, y + 2, (double)size.width - 17, STEP_HEIGHT - 4, radius);
+			WMPaintRoundRect(p, accent, 8, y + 2, (double)size.width - 17, step - 4, radius);
 		else if (current)
-			WMPaintFillRect(p, accent, 0, y + 1, size.width - 1, STEP_HEIGHT - 2);
+			WMPaintFillRect(p, accent, 0, y + 1, size.width - 1, (unsigned)step - 2);
 		if (done) {
 			WMPaintCapsule(p, accent, cx, cy, cx, cy, MARK / 2.0);
 			WMPaintCapsule(p, on, cx - 4, cy, cx - 1, cy + 3.5, 1.1);
 			WMPaintCapsule(p, on, cx - 1, cy + 3.5, cx + 4.5, cy - 3.5, 1.1);
 		} else {
 			snprintf(number, sizeof number, "%d", i + 1);
-			paint_centered(p, font, current ? on : dim, 18, y + (STEP_HEIGHT - fh) / 2, MARK, number);
+			paint_centered(p, font, current ? on : dim, 18, y + (step - fh) / 2, MARK, number);
 		}
-		WMPaintString(p, current ? app->bold_font : font, current ? on : done ? text : dim, 48,
-			      y + (STEP_HEIGHT - fh) / 2, tr(wmos_pages[i].id), (int)strlen(tr(wmos_pages[i].id)));
+		WMPaintString(p, current ? app->bold_font : font, current ? on : done ? text : dim, SIDE_TEXT,
+			      y + (step - fh) / 2, tr(wmos_pages[i].id), (int)strlen(tr(wmos_pages[i].id)));
 	}
 }
 
@@ -83,7 +120,7 @@ static void paint_line(WMView *view, WMPainter *p, void *data)
 static void sidebar_pressed(WMEvent *event, void *data)
 {
 	WMOSApp *app = data;
-	int i = event->y < STEP_TOP ? -1 : (event->y - STEP_TOP) / STEP_HEIGHT;
+	int top = steps_top(app), i = event->y < top ? -1 : (event->y - top) / step_height(app);
 
 	if (app->installing || i < 0 || i >= wmos_page_count || i > app->reached || i == app->page)
 		return;
@@ -350,8 +387,6 @@ static void show_page(WMOSApp *app)
 	wmos_enable_button(app->next, !app->installing || (app->finished && !app->failed));
 
 	WMRealizeWidget(app->page_box);
-	WMMapSubwidgets(app->page_box);
-	WMMapWidget(app->page_box);
 	WMRelayoutWindow(app->win);
 	WMRedisplayWidget(app->sidebar);
 	if (focus >= 0 && focus < app->row_count && app->rows[focus].widget)
@@ -405,7 +440,8 @@ void wmos_app_open(WMOSApp *app)
 	WMSetWindowLayout(app->win, content);
 
 	app->sidebar = WMCreateDrawingArea(content);
-	WMSetWidgetPreferredSize(app->sidebar, SIDE_WIDTH, STEP_TOP + (unsigned)wmos_page_count * STEP_HEIGHT + 12);
+	WMHangData(app->sidebar, app);
+	WMSetWidgetMeasureProcs(app->sidebar, &sidebar_measure);
 	WMSetViewPaintProc(WMWidgetView(app->sidebar), paint_sidebar, app);
 	WMCreateEventHandler(WMWidgetView(app->sidebar), ButtonPressMask, sidebar_pressed, app);
 	WMAddBoxWidget(content, app->sidebar, False, True);
@@ -427,24 +463,19 @@ void wmos_app_open(WMOSApp *app)
 
 	app->body = WMCreateColumnBox(page);
 	WMAddBoxWidget(page, app->body, True, True);
+	WMSetLayoutSpaceAfter(app->body, WMCompactSpacing);
 
-	app->error = WMCreateLabel(page);
+	/* what is missing is said beside the buttons, in as many lines as it takes */
+	nav = WMAddBoxRow(page, False);
+	app->quit = wmos_button(nav, "quit", on_quit, app, False, False);
+	app->error = WMCreateLabel(nav);
 	WMSetLabelTextColor(app->error, WMCreateRGBColor(app->scr, 0xb000, 0x2000, 0x2000, False));
 	WMSetLabelFont(app->error, app->bold_font);
-	WMAddBoxWidget(page, app->error, False, True);
-
-	nav = WMCreateRowBox(page);
-	app->quit = WMCreateButton(nav, WBTMomentaryPush);
-	WMSetButtonAction(app->quit, on_quit, app);
-	WMAddBoxWidget(nav, app->quit, False, False);
-	WMAddBoxSpace(nav, 0, True);
-	app->back = WMCreateButton(nav, WBTMomentaryPush);
-	WMSetButtonAction(app->back, on_back, app);
-	WMAddBoxWidget(nav, app->back, False, False);
-	app->next = WMCreateButton(nav, WBTMomentaryPush);
-	WMSetButtonAction(app->next, on_next, app);
-	WMAddBoxWidget(nav, app->next, False, False);
-	WMAddBoxWidget(page, nav, False, True);
+	WMSetLabelWraps(app->error, True);
+	WMAddBoxWidget(nav, app->error, True, False);
+	app->back = wmos_button(nav, "back", on_back, app, False, False);
+	app->next = wmos_button(nav, "next", on_next, app, False, False);
+	WMSetLayoutSameWidth(app->back, app->next);
 
 	snprintf(app->zone_region, sizeof app->zone_region, "%.*s",
 		 (int)strcspn(wmos_get(&app->cfg, "timezone"), "/"), wmos_get(&app->cfg, "timezone"));
@@ -494,8 +525,7 @@ int wmos_app_snapshot(WMOSApp *app, const char *page, const char *path)
 			show_page(app);
 		}
 	}
-	WMFlushScreen(app->scr);
-	img = WMHeadlessSnapshotSurface(W_ViewSurface(WMWidgetView(app->win)));
+	img = WMSnapshotWindow(app->win);
 	ok = img && RSaveImage(img, path, "PNG");
 	if (img)
 		RReleaseImage(img);

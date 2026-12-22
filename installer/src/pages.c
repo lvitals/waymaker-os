@@ -3,13 +3,13 @@
 #include "app.h"
 #include "hostname.h"
 #include "i18n.h"
+#include "parts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define tr wmos_i18n_tr
-#define LABEL_LETTERS 26
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* --- what is shown when --- */
@@ -405,10 +405,12 @@ static void switched(WMWidget *w, void *data)
 static void show_secrets(WMWidget *w, void *data)
 {
 	WMOSApp *app = data;
+	int i;
 
-	wmos_collect_page(app);
 	app->show_secrets = WMGetButtonSelected((WMButton *)w) != 0;
-	wmos_rebuild_later(app);
+	for (i = 0; i < app->row_count; i++)
+		if (app->rows[i].field->kind == FieldSecret)
+			WMSetTextFieldSecure((WMTextField *)app->rows[i].widget, !app->show_secrets);
 }
 
 void wmos_collect_page(WMOSApp *app)
@@ -443,23 +445,9 @@ void wmos_forget_page(WMOSApp *app)
 }
 
 /* --- rows --- */
-static void add_labelled(WMBox *box, const char *label, WMBox *line, WMWidget *w, Bool expand, WMFont *font)
-{
-	WMLabel *l = WMCreateLabel(line);
-
-	WMSetLabelText(l, label);
-	WMSetLabelTextAlignment(l, WARight);
-	WMSetWidgetPreferredSize(l, (unsigned)WMLettersWidth(font, LABEL_LETTERS), 0);
-	WMAddBoxWidget(line, l, False, False);
-	WMAddBoxWidget(line, w, expand, expand);
-	WMAddBoxWidget(box, line, False, True);
-}
-
 static void add_row(WMOSApp *app, WMBox *box, const WMOSField *f)
 {
 	WMOSRow *row = &app->rows[app->row_count];
-	WMFont *font = WMDefaultSystemFont(app->scr);
-	WMBox *line;
 	int i, sel;
 
 	row->app = app;
@@ -470,8 +458,7 @@ static void add_row(WMOSApp *app, WMBox *box, const WMOSField *f)
 	case FieldChoice: {
 		WMPopUpButton *p;
 
-		line = WMCreateRowBox(box);
-		p = WMCreatePopUpButton(line);
+		p = WMCreatePopUpButton(box);
 		for (i = 0; i < row->options.count; i++)
 			WMAddPopUpButtonItem(p, row->options.items[i].label);
 		/* what is kept is always one of what can be chosen */
@@ -483,40 +470,29 @@ static void add_row(WMOSApp *app, WMBox *box, const WMOSField *f)
 			WMSetPopUpButtonSelectedItem(p, sel);
 		WMSetPopUpButtonAction(p, popup_chosen, row);
 		row->widget = p;
-		add_labelled(box, tr(f->label), line, p, False, font);
+		WMAddFormRow(box, tr(f->label), p, False);
 		break;
 	}
-	case FieldSwitch: {
-		WMButton *b;
-
-		line = WMCreateRowBox(box);
-		b = WMCreateButton(line, WBTSwitch);
-		WMSetButtonText(b, tr(f->label));
-		WMSetButtonSelected(b, wmos_on(&app->cfg, f->key));
-		WMSetButtonAction(b, switched, row);
-		WMSetViewAcceptsFocus(WMWidgetView(b), True);
-		row->widget = b;
-		add_labelled(box, "", line, b, True, font);
+	case FieldSwitch:
+		row->widget = wmos_toggle(box, WBTSwitch, f->label, wmos_on(&app->cfg, f->key), switched, row);
+		WMAddFormRow(box, "", row->widget, True);
 		break;
-	}
 	case FieldText:
 	case FieldSecret: {
 		WMTextField *t;
 
-		line = WMCreateRowBox(box);
-		t = WMCreateTextField(line);
+		t = WMCreateTextField(box);
 		WMSetTextFieldText(t, value_of(app, f->key));
 		if (f->kind == FieldSecret)
 			WMSetTextFieldSecure(t, !app->show_secrets);
 		row->widget = t;
-		add_labelled(box, tr(f->label), line, t, True, font);
+		WMAddFormRow(box, tr(f->label), t, True);
 		break;
 	}
 	case FieldList: {
 		WMList *l;
-		WMLabel *name = WMCreateLabel(box);
+		WMLabel *name = WMCreateLabelWithText(box, tr(f->label));
 
-		WMSetLabelText(name, tr(f->label));
 		WMSetLabelFont(name, app->bold_font);
 		WMAddBoxWidget(box, name, False, True);
 		l = WMCreateList(box);
@@ -569,33 +545,43 @@ void wmos_build_page(WMOSApp *app, WMBox *box)
 		secrets |= f->kind == FieldSecret;
 		list |= f->kind == FieldList;
 	}
-	if (secrets) {
-		WMBox *line = WMCreateRowBox(box);
-		WMButton *b = WMCreateButton(line, WBTSwitch);
-
-		WMSetButtonText(b, tr("show_passwords"));
-		WMSetButtonSelected(b, app->show_secrets);
-		WMSetButtonAction(b, show_secrets, app);
-		WMSetViewAcceptsFocus(WMWidgetView(b), True);
-		add_labelled(box, "", line, b, True, WMDefaultSystemFont(app->scr));
-	}
+	if (secrets)
+		WMAddFormRow(box, "", wmos_toggle(box, WBTSwitch, "show_passwords", app->show_secrets, show_secrets, app), True);
 	if (!list)
 		WMAddBoxSpace(box, 0, True);
+}
+
+/* a line of the review, "name:  what was chosen": the name in bold, the rest in as many lines as it takes */
+static void add_summary(WMOSApp *app, WMText *t, const char *line)
+{
+	WMFont *font = WMDefaultSystemFont(app->scr);
+	WMColor *color = WMTextColor(app->scr);
+	const char *rest = strstr(line, ":  ");
+	char name[128];
+
+	snprintf(name, sizeof name, "%.*s", rest ? (int)(rest - line) + 1 : 0, line);
+	WMAppendTextBlock(t, WMCreateTextBlockWithText(t, name, app->bold_font, color, True, (unsigned short)strlen(name)));
+	rest = rest ? rest + 1 : line;
+	WMAppendTextBlock(t, WMCreateTextBlockWithText(t, rest, font, color, False, (unsigned short)strlen(rest)));
 }
 
 /* everything chosen, as it reads on the pages */
 void wmos_summary(WMOSApp *app, WMBox *box)
 {
-	WMList *l = WMCreateList(box);
+	WMText *t = WMCreateText(box);
 	WMOSRow row;
-	int p, i, o, n = 0;
+	int p, i, o;
+
+	WMSetTextHasVerticalScroller(t, True);
+	WMSetTextEditable(t, False);
+	WMFreezeText(t);
 
 	for (p = 0; p < wmos_page_count; p++) {
 		if (wmos_pages[p].summary) {
 			char line[768];
 
 			wmos_pages[p].summary(app, line, sizeof line);
-			WMInsertListItem(l, n++, line);
+			add_summary(app, t, line);
 		}
 		for (i = 0; i < wmos_pages[p].count; i++) {
 			const WMOSField *f = &wmos_pages[p].fields[i];
@@ -618,9 +604,10 @@ void wmos_summary(WMOSApp *app, WMBox *box)
 				v = o >= 0 ? row.options.items[o].label : value_of(app, f->key);
 			}
 			snprintf(text, sizeof text, "%s:  %s", tr(f->label), v);
-			WMInsertListItem(l, n++, text);
+			add_summary(app, t, text);
 			wmos_options_free(&row.options);
 		}
 	}
-	WMAddBoxWidget(box, l, True, True);
+	WMThawText(t);
+	WMAddBoxWidget(box, t, True, True);
 }

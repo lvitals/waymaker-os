@@ -3,6 +3,7 @@
 #include "app.h"
 #include "faces.h"
 #include "i18n.h"
+#include "parts.h"
 #include "users.h"
 
 #include <stdio.h>
@@ -12,13 +13,13 @@
 #define tr wmos_i18n_tr
 #define ROW 48
 #define THUMB 32
-#define PER_LINE 8
+#define THUMB_GAP 2
+#define THUMBS_WIDE 5	/* room asked for this many in a row; more when there is */
 #define MAX_FACES 32
-#define LABEL_LETTERS 16
 
 static struct {
 	WMOSApp *app;
-	int chosen, filling, show_password;
+	int chosen, show_password;
 	WMList *list;
 	WMButton *add, *remove, *admin, *later, *none, *thumb[MAX_FACES];
 	WMTextField *name, *login, *password, *again;
@@ -108,17 +109,6 @@ static void paint_person(WMPainter *p, const WMOSUser *u, int x, int y)
 }
 
 /* --- the list --- */
-static void paint_cut(WMPainter *p, WMFont *f, WMColor *c, int x, int y, const char *text, int room)
-{
-	int n = (int)strlen(text);
-
-	while (n > 0 && WMWidthOfString(f, text, n) > room)
-		do
-			n--;
-		while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80);
-	WMPaintString(p, f, c, x, y, text, n);
-}
-
 static void draw_user(WMList *l, int i, WMPainter *p, char *unused, int state, WMRect *r)
 {
 	const WMOSUser *u = &users()->user[i];
@@ -135,19 +125,21 @@ static void draw_user(WMList *l, int i, WMPainter *p, char *unused, int state, W
 		return;
 	paint_person(p, u, x, r->pos.y + ((int)r->size.height - THUMB) / 2);
 	x += THUMB + 8;
-	paint_cut(p, pg.app->bold_font, fg, x, top, *u->name ? u->name : *u->login ? u->login : tr("us_new"), room);
+	wmos_paint_cut(p, pg.app->bold_font, fg, x, top, *u->name ? u->name : *u->login ? u->login : tr("us_new"), room);
 	snprintf(text, sizeof text, "%s%s%s", u->login, *u->login && u->admin ? "  -  " : "", u->admin ? tr("us_admin_tag") : "");
-	paint_cut(p, font, selected ? fg : WMSecondaryTextColor(scr), x, top + fh, text, room);
+	wmos_paint_cut(p, font, selected ? fg : WMSecondaryTextColor(scr), x, top + fh, text, room);
 }
 
 static void show_list(void)
 {
 	int i;
 
+	WMBeginListUpdate(pg.list);
 	WMClearList(pg.list);
 	for (i = 0; i < users()->count; i++)
 		WMInsertListItem(pg.list, i, "");
 	WMSelectListItem(pg.list, pg.chosen);
+	WMEndListUpdate(pg.list);
 	wmos_enable_button(pg.add, users()->count < USERS_MAX);
 	wmos_enable_button(pg.remove, users()->count > 1);
 }
@@ -176,7 +168,6 @@ static void show_chosen(void)
 {
 	const WMOSUser *u = chosen();
 
-	pg.filling = 1;
 	WMSetTextFieldText(pg.name, u->name);
 	WMSetTextFieldText(pg.login, u->login);
 	WMSetTextFieldText(pg.password, u->password);
@@ -185,7 +176,6 @@ static void show_chosen(void)
 	WMSetTextFieldEditable(pg.again, !u->later);
 	WMSetButtonSelected(pg.admin, u->admin);
 	WMSetButtonSelected(pg.later, u->later);
-	pg.filling = 0;
 	show_thumbs();
 }
 
@@ -201,22 +191,18 @@ static void take(WMTextField *t, char *to, size_t size)
 }
 
 /* as it is typed */
-static void typed(void *observer, WMNotification *n)
+static void typed(WMWidget *w, void *data)
 {
-	WMTextField *t = WMGetNotificationObject(n);
+	WMTextField *t = w;
 	WMOSUser *u = chosen();
 
-	(void)observer;
-	if (pg.filling)
-		return;
+	(void)data;
 	WMSetLabelText(pg.said, "");
 	if (t == pg.name) {
 		take(t, u->name, sizeof u->name);
 		if (!u->own_login) {
 			users_suggest_login(users(), pg.chosen, u->name, u->login, sizeof u->login);
-			pg.filling = 1;
 			WMSetTextFieldText(pg.login, u->login);
-			pg.filling = 0;
 		}
 	} else if (t == pg.login) {
 		take(t, u->login, sizeof u->login);
@@ -309,69 +295,39 @@ static void show_password(WMWidget *w, void *data)
 }
 
 /* --- the page --- */
-static WMBox *row(WMBox *box, const char *label)
-{
-	WMBox *line = WMCreateRowBox(box);
-	WMLabel *l = WMCreateLabel(line);
-
-	WMSetLabelText(l, *label ? tr(label) : "");
-	WMSetLabelTextAlignment(l, WARight);
-	WMSetWidgetPreferredSize(l, (unsigned)WMLettersWidth(WMDefaultSystemFont(pg.app->scr), LABEL_LETTERS), 0);
-	WMAddBoxWidget(line, l, False, False);
-	WMAddBoxWidget(box, line, False, True);
-	return line;
-}
-
 static WMTextField *field(WMBox *box, const char *label, int secret)
 {
-	WMBox *line = row(box, label);
-	WMTextField *t = WMCreateTextField(line);
+	WMTextField *t = WMCreateTextField(box);
 
 	WMSetTextFieldSecure(t, secret != 0);
-	WMAddNotificationObserver(typed, &pg, WMTextDidChangeNotification, t);
-	WMAddBoxWidget(line, t, True, True);
+	WMSetTextFieldAction(t, typed, NULL);
+	WMAddFormRow(box, tr(label), t, True);
 	return t;
 }
 
-static WMButton *toggle(WMBox *box, const char *text, WMAction *action)
+static WMButton *toggle(WMBox *box, const char *text, int on, WMAction *action)
 {
-	WMBox *line = row(box, "");
-	WMButton *b = WMCreateButton(line, WBTSwitch);
+	WMButton *b = wmos_toggle(box, WBTSwitch, text, on, action, NULL);
 
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, NULL);
-	WMSetViewAcceptsFocus(WMWidgetView(b), True);
-	WMAddBoxWidget(line, b, True, True);
+	WMAddFormRow(box, "", b, True);
 	return b;
 }
 
-static WMButton *button(WMBox *line, const char *text, WMAction *action)
-{
-	WMButton *b = WMCreateButton(line, WBTMomentaryPush);
-
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, NULL);
-	WMAddBoxWidget(line, b, True, True);
-	return b;
-}
-
+/* the picture shown, and beside it the ones to choose, as many in each row as fit */
 static void build_gallery(WMBox *box)
 {
-	WMBox *line = row(box, "us_picture"), *all = WMCreateColumnBox(line), *thumbs = NULL;
-	WMWidget *shown = WMCreateDrawingArea(line);
+	WMBox *line, *all, *thumbs;
 	int i;
 
-	pg.picture = shown;
-	WMSetWidgetPreferredSize(shown, THUMB + 8, THUMB + 8);
-	WMSetViewPaintProc(WMWidgetView(shown), paint_picture, NULL);
-	WMAddBoxWidget(line, shown, False, False);
-	WMSetBoxSpacing(all, 2);
+	pg.picture = WMCreateDrawingArea(box);
+	WMSetWidgetPreferredSize(pg.picture, THUMB + 8, THUMB + 8);
+	WMSetViewPaintProc(WMWidgetView(pg.picture), paint_picture, NULL);
+	line = WMAddFormRow(box, tr("us_picture"), pg.picture, False);
+	all = WMAddBoxColumn(line, True);
+	WMSetBoxSpacing(all, WMSmallSpacing);
+	thumbs = WMCreateWrapBox(all);
+	WMSetBoxSpacing(thumbs, THUMB_GAP);
 	for (i = 0; i < pg.names.count && i < MAX_FACES; i++) {
-		if (i % PER_LINE == 0) {
-			thumbs = WMCreateRowBox(all);
-			WMSetBoxSpacing(thumbs, 2);
-			WMAddBoxWidget(all, thumbs, False, True);
-		}
 		pg.thumb[i] = WMCreateButton(thumbs, WBTOnOff);
 		if (pg.faces[i])
 			WMSetButtonImage(pg.thumb[i], pg.faces[i]);
@@ -381,49 +337,42 @@ static void build_gallery(WMBox *box)
 		WMSetButtonAction(pg.thumb[i], face_chosen, NULL);
 		WMAddBoxWidget(thumbs, pg.thumb[i], False, False);
 	}
-	thumbs = WMCreateRowBox(all);
-	pg.none = button(thumbs, "us_no_picture", no_face);
 	WMAddBoxWidget(all, thumbs, False, True);
-	WMAddBoxWidget(line, all, True, True);
+	WMSetLayoutSize(thumbs, THUMBS_WIDE * (THUMB + 6 + THUMB_GAP), WMLayoutNatural);
+	pg.none = wmos_button(all, "us_no_picture", no_face, NULL, False, False);
 }
 
 void wmos_users_build(WMOSApp *app, WMBox *box)
 {
 	WMBox *both, *left, *right, *line;
-	WMButton *b;
 
 	pg.app = app;
 	load_faces();
 	if (pg.chosen >= users()->count)
 		pg.chosen = 0;
-	both = WMCreateRowBox(box);
-	WMSetBoxSpacing(both, 10);
-	left = WMCreateColumnBox(both);
+	both = WMAddBoxRow(box, True);
+	WMSetBoxSpacing(both, WMLargeSpacing);
+	left = WMAddBoxColumn(both, False);
 	WMSetWidgetPreferredSize(left, 190, 0);
-	WMAddBoxWidget(both, left, False, True);
-	right = WMCreateColumnBox(both);
-	WMAddBoxWidget(both, right, True, True);
-	WMAddBoxWidget(box, both, True, True);
+	right = WMAddBoxColumn(both, True);
 
 	pg.list = WMCreateList(left);
 	WMSetListUserDrawProc(pg.list, draw_user);
 	WMSetListUserDrawItemHeight(pg.list, ROW);
 	WMSetListAction(pg.list, row_chosen, NULL);
 	WMAddBoxWidget(left, pg.list, True, True);
-	line = WMCreateRowBox(left);
-	pg.add = button(line, "us_add", do_add);
-	pg.remove = button(line, "us_remove", do_remove);
-	WMAddBoxWidget(left, line, False, True);
+	line = WMAddBoxRow(left, False);
+	pg.add = wmos_button(line, "us_add", do_add, NULL, True, True);
+	pg.remove = wmos_button(line, "us_remove", do_remove, NULL, True, True);
 
 	pg.name = field(right, "us_name", 0);
 	pg.login = field(right, "username", 0);
 	build_gallery(right);
-	pg.admin = toggle(right, "us_admin", switched);
-	pg.later = toggle(right, "us_later", switched);
+	pg.admin = toggle(right, "us_admin", 0, switched);
+	pg.later = toggle(right, "us_later", 0, switched);
 	pg.password = field(right, "user_password", !pg.show_password);
 	pg.again = field(right, "confirm", !pg.show_password);
-	b = toggle(right, "show_passwords", show_password);
-	WMSetButtonSelected(b, pg.show_password);
+	toggle(right, "show_passwords", pg.show_password, show_password);
 	pg.said = WMCreateLabel(right);
 	WMSetLabelFont(pg.said, app->bold_font);
 	WMAddBoxWidget(right, pg.said, False, True);
@@ -434,8 +383,8 @@ void wmos_users_build(WMOSApp *app, WMBox *box)
 void wmos_users_close(WMOSApp *app)
 {
 	(void)app;
-	WMRemoveNotificationObserver(&pg);
 	pg.list = NULL;
+	pg.name = NULL;
 }
 
 const char *wmos_users_check(WMOSApp *app)

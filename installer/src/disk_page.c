@@ -5,6 +5,7 @@
 #include "app.h"
 #include "disks.h"
 #include "i18n.h"
+#include "parts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +41,7 @@ static struct {
 	WMLabel *name, *range, *pending;
 	WMButton *trim, *compress, *encrypt, *show_secrets;
 	WMTextField *luks, *luks_again;
-	WMLabel *luks_label, *luks_again_label;
+	WMBox *luks_row;	/* the password, shown with encryption */
 	int format_values[COUNT(formats) + 1], format_count;
 	long long low, high;
 	int filling;
@@ -208,14 +209,11 @@ static const int columns[] = { 0, 30, 42, 56, 74, 87, 100 };	/* in hundredths of
 static void cell(WMPainter *p, WMFont *f, WMColor *c, WMRect *r, int column, const char *text, int right)
 {
 	int w = (int)r->size.width, x = r->pos.x + w * columns[column] / 100 + 4;
-	int room = w * (columns[column + 1] - columns[column]) / 100 - 8, n = (int)strlen(text), k;
+	int room = w * (columns[column + 1] - columns[column]) / 100 - 8;
+	int k = WMWidthOfString(f, text, (int)strlen(text));
 
-	while (n > 0 && WMWidthOfString(f, text, n) > room)
-		do
-			n--;
-		while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80);
-	k = WMWidthOfString(f, text, n);
-	WMPaintString(p, f, c, right ? x + room - k : x, r->pos.y + ((int)r->size.height - (int)WMFontHeight(f)) / 2, text, n);
+	wmos_paint_cut(p, f, c, right && k < room ? x + room - k : x,
+		       r->pos.y + ((int)r->size.height - (int)WMFontHeight(f)) / 2, text, room);
 }
 
 static void draw_row(WMList *l, int i, WMPainter *p, char *unused, int state, WMRect *r)
@@ -388,11 +386,13 @@ static void show(void)
 		pg.chosen = pg.count - 1;
 	if (pg.chosen < 0 && pg.count)
 		pg.chosen = 0;
+	WMBeginListUpdate(pg.table);
 	WMClearList(pg.table);
 	for (i = 0; i < pg.count; i++)
 		WMInsertListItem(pg.table, i, "");
 	if (pg.chosen >= 0)
 		WMSelectListItem(pg.table, pg.chosen);
+	WMEndListUpdate(pg.table);
 	WMRedisplayWidget(pg.bar);
 	if (!pg.why)
 		pg.why = disks_state() == DisksLoading ? "pt_loading" : disks_state() == DisksFailed ? "need_disk" :
@@ -733,13 +733,7 @@ static void show_options(void)
 	show_switch(pg.trim, on_ssd(), "trim");
 	show_switch(pg.compress, on_btrfs(), "btrfs_compress");
 	WMSetButtonSelected(pg.encrypt, encrypt);
-	WMSetTextFieldEditable(pg.luks, encrypt);
-	WMSetTextFieldEditable(pg.luks_again, encrypt);
-	WMSetViewAcceptsFocus(WMWidgetView(pg.luks), encrypt);
-	WMSetViewAcceptsFocus(WMWidgetView(pg.luks_again), encrypt);
-	WMSetLabelTextColor(pg.luks_label, encrypt ? WMTextColor(pg.app->scr) : WMSecondaryTextColor(pg.app->scr));
-	WMSetLabelTextColor(pg.luks_again_label, encrypt ? WMTextColor(pg.app->scr) : WMSecondaryTextColor(pg.app->scr));
-	wmos_enable_button(pg.show_secrets, encrypt);
+	wmos_show(pg.app, pg.luks_row, encrypt);
 	WMSetButtonSelected(pg.show_secrets, pg.app->show_secrets);
 }
 
@@ -788,16 +782,6 @@ WMWidget *wmos_disk_widget(const char *key)
 }
 
 /* --- the page --- */
-static WMButton *button(WMBox *line, const char *text, WMAction *action, void *data)
-{
-	WMButton *b = WMCreateButton(line, WBTMomentaryPush);
-
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, data);
-	WMAddBoxWidget(line, b, False, False);
-	return b;
-}
-
 static WMLabel *label(WMBox *box, WMFont *font, int wraps)
 {
 	WMLabel *l = WMCreateLabel(box);
@@ -811,20 +795,16 @@ static WMLabel *label(WMBox *box, WMFont *font, int wraps)
 
 static WMLabel *caption(WMBox *line, const char *text)
 {
-	WMLabel *l = WMCreateLabel(line);
+	WMLabel *l = WMCreateLabelWithText(line, tr(text));
 
-	WMSetLabelText(l, tr(text));
 	WMAddBoxWidget(line, l, False, False);
 	return l;
 }
 
 static WMButton *toggle(WMBox *line, const char *text, WMAction *action, void *data)
 {
-	WMButton *b = WMCreateButton(line, WBTSwitch);
+	WMButton *b = wmos_toggle(line, WBTSwitch, text, 0, action, data);
 
-	WMSetButtonText(b, tr(text));
-	WMSetButtonAction(b, action, data);
-	WMSetViewAcceptsFocus(WMWidgetView(b), True);
 	WMAddBoxWidget(line, b, False, False);
 	return b;
 }
@@ -842,6 +822,7 @@ static WMTextField *secret(WMBox *line, const char *value)
 void wmos_disk_build(WMOSApp *app, WMBox *box)
 {
 	WMBox *line;
+	WMLabel *name;
 
 	if (!pg.app) {
 		pg.auto_disk = pg.home_disk = -1;
@@ -850,16 +831,15 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 			wmos_set(&app->cfg, "home_layout", "none");
 	}
 	pg.app = app;
-	line = WMCreateRowBox(box);
-	caption(line, "disk_device");
+	line = WMAddBoxRow(box, False);
+	name = caption(line, "disk_device");
 	pg.device = WMCreatePopUpButton(line);
 	WMSetPopUpButtonAction(pg.device, device_chosen, NULL);
 	WMSetWidgetPreferredSize(pg.device, 120, 0);
 	WMAddBoxWidget(line, pg.device, True, True);
-	WMAddBoxWidget(box, line, False, True);
 
-	line = WMCreateRowBox(box);
-	caption(line, "pt_preset");
+	line = WMAddBoxRow(box, False);
+	WMSetLayoutSameWidth(caption(line, "pt_preset"), name);
 	pg.preset = WMCreatePopUpButton(line);
 	WMSetPopUpButtonAction(pg.preset, preset_chosen, NULL);
 	WMSetWidgetPreferredSize(pg.preset, 120, 0);
@@ -869,15 +849,13 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 	WMSetPopUpButtonAction(pg.home, home_chosen, NULL);
 	WMSetWidgetPreferredSize(pg.home, 120, 0);
 	WMAddBoxWidget(line, pg.home, True, True);
-	WMAddBoxWidget(box, line, False, True);
 
-	line = WMCreateRowBox(box);
-	pg.create = button(line, "pt_create", do_create, NULL);
-	pg.remove = button(line, "pt_delete", do_remove, NULL);
-	pg.wipe = button(line, "pt_wipe", do_wipe, NULL);
-	pg.undo = button(line, "pt_undo", do_undo, NULL);
-	pg.reset = button(line, "pt_reset", do_reset, NULL);
-	WMAddBoxWidget(box, line, False, True);
+	line = WMAddBoxRow(box, False);
+	pg.create = wmos_button(line, "pt_create", do_create, NULL, False, False);
+	pg.remove = wmos_button(line, "pt_delete", do_remove, NULL, False, False);
+	pg.wipe = wmos_button(line, "pt_wipe", do_wipe, NULL, False, False);
+	pg.undo = wmos_button(line, "pt_undo", do_undo, NULL, False, False);
+	pg.reset = wmos_button(line, "pt_reset", do_reset, NULL, False, False);
 
 	pg.bar = WMCreateDrawingArea(box);
 	WMSetWidgetPreferredSize(pg.bar, 200, BAR_HEIGHT);
@@ -899,7 +877,7 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 	WMSetWidgetPreferredSize(pg.table, 300, 3 * ROW + 8);
 	WMAddBoxWidget(box, pg.table, True, True);
 
-	line = WMCreateRowBox(box);
+	line = WMAddBoxRow(box, False);
 	pg.name = WMCreateLabel(line);
 	WMSetLabelFont(pg.name, app->bold_font);
 	WMSetWidgetPreferredSize(pg.name, 110, 0);
@@ -913,38 +891,32 @@ void wmos_disk_build(WMOSApp *app, WMBox *box)
 	WMSetPopUpButtonAction(pg.format, format_chosen, NULL);
 	WMSetWidgetPreferredSize(pg.format, 190, 0);
 	WMAddBoxWidget(line, pg.format, True, True);
-	WMAddBoxWidget(box, line, False, True);
 
-	line = WMCreateRowBox(box);
+	line = WMAddBoxRow(box, False);
 	caption(line, "pt_size");
 	pg.size = WMCreateTextField(line);
 	WMSetWidgetPreferredSize(pg.size, 90, 0);
 	WMAddBoxWidget(line, pg.size, False, False);
 	pg.slider = WMCreateSlider(line);
-	WMSetSliderMinValue(pg.slider, 0);
-	WMSetSliderMaxValue(pg.slider, STEPS);
+	WMSetSliderRange(pg.slider, 0, STEPS);
 	WMSetSliderContinuous(pg.slider, False);
 	WMSetSliderAction(pg.slider, slid, NULL);
 	WMSetWidgetPreferredSize(pg.slider, 120, 16);
 	WMAddBoxWidget(line, pg.slider, True, True);
-	WMAddBoxWidget(box, line, False, True);
-	line = WMCreateRowBox(box);
+
+	line = WMAddBoxRow(box, False);
 	pg.trim = toggle(line, "trim", switched, "trim");
 	pg.compress = toggle(line, "btrfs_compress", switched, "btrfs_compress");
 	pg.encrypt = toggle(line, "encrypt_disk", switched, "encrypt");
-	WMAddBoxWidget(box, line, False, True);
-	line = WMCreateRowBox(box);
-	pg.luks_label = caption(line, "luks_password");
+	line = pg.luks_row = WMAddBoxRow(box, False);
+	caption(line, "luks_password");
 	pg.luks = secret(line, wmos_get(&app->cfg, "luks_password"));
-	pg.luks_again_label = caption(line, "confirm");
+	caption(line, "confirm");
 	pg.luks_again = secret(line, app->luks_confirm);
 	pg.show_secrets = toggle(line, "show_passwords", secrets_shown, NULL);
-	WMAddBoxWidget(box, line, False, True);
 	pg.range = label(box, NULL, 1);
 	WMSetLabelTextColor(pg.range, WMSecondaryTextColor(app->scr));
 	pg.pending = label(box, NULL, 1);
-	WMSetWidgetPreferredSize(pg.range, 0, 2 * WMFontHeight(WMDefaultSystemFont(app->scr)));
-	WMSetWidgetPreferredSize(pg.pending, 0, 2 * WMFontHeight(WMDefaultSystemFont(app->scr)));
 
 	disks_start(loaded, NULL);
 	show();
