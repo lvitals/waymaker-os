@@ -32,6 +32,7 @@ pv
 rsync
 
 networkmanager
+nm-connection-editor
 iwd
 wpa_supplicant
 wireless_tools

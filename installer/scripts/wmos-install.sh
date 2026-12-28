@@ -328,7 +328,8 @@ if [[ "$BLUETOOTH" == on ]]; then PKGS+=(bluez bluez-utils); fi
 if on printing; then PKGS+=(cups cups-filters); fi
 if [[ "$FIREWALL" != none ]]; then PKGS+=("$FIREWALL"); fi
 case "$NETWORK" in
-	networkmanager) PKGS+=(networkmanager wpa_supplicant) ;;
+	# nm-connection-editor: what "Advanced..." opens in the Network Settings
+	networkmanager) PKGS+=(networkmanager wpa_supplicant nm-connection-editor) ;;
 	networkd) PKGS+=(iwd) ;;
 esac
 case "$FONTS" in

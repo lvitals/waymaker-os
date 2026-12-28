@@ -43,6 +43,9 @@ run install_japanese_font bash -c '
   [[ "$(fonts ja_JP.UTF-8 basic)" == otf-ipafont && "$(fonts ja_JP.UTF-8 emoji)" == "noto-fonts-emoji otf-ipafont" ]] &&
     [[ "$(fonts ja_JP.UTF-8 all)" == "noto-fonts-emoji noto-fonts-cjk" && -z "$(fonts pt_BR.UTF-8 basic)" ]]
 '
+# "Advanced..." in the Network Settings is disabled without the connection editor
+run install_connection_editor grep -qE '^\s*networkmanager\) PKGS\+=\(.*\bnm-connection-editor\b' installer/scripts/wmos-install.sh
+run packages_connection_editor bash -c 'grep -qx nm-connection-editor profile/packages.x86_64 && grep -qx nm-connection-editor profile/packages.i686'
 run target_pkgs test -f target/packages.waymaker
 chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh \
 	profile/airootfs/usr/bin/* 2>/dev/null || true
