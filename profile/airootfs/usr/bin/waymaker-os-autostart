@@ -22,6 +22,35 @@ if grep -qw wmos.autoinstall /proc/cmdline; then
 	fi
 fi
 
+# The graphics cards whose driver took them but has not made their /dev/dri/card* yet.
+gpus_starting() {
+	local dev class card
+	for dev in "${WMOS_PCI_DIR:-/sys/bus/pci/devices}"/*; do
+		[[ -r "$dev/class" && -e "$dev/driver" ]] || continue
+		read -r class <"$dev/class"
+		[[ "$class" == 0x03* ]] || continue
+		# virtio's is under the virtio device, not the PCI one
+		for card in "$dev"/drm/card* "$dev"/virtio*/drm/card*; do
+			[[ ! -e "$card" ]] || continue 2
+		done
+		printf '%s\n' "${dev##*/}"
+	done
+}
+
+# The live initramfs has no graphics driver: udev loads it (amdgpu, i915, nouveau...) while the
+# session starts. Until then there is only the firmware's framebuffer (simpledrm, card0), which
+# goes away when the driver comes: a Waymaker started on it draws in software and then quits.
+wait_for_gpu() {
+	local i
+	udevadm settle --timeout=60 || true
+	for ((i = 0; i < ${WMOS_GPU_TRIES:-50}; i++)); do
+		[[ -n "$(gpus_starting)" ]] || return 0
+		sleep 0.2
+	done
+	# a card without a driver that shows anything: the framebuffer is all there is
+	echo "waymaker-os-autostart: no display from: $(gpus_starting | paste -sd' ')" >&2
+}
+
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
@@ -44,4 +73,5 @@ if [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
 fi
 
 # TTY / DRM session
+wait_for_gpu
 exec waymaker -s wmos-installer

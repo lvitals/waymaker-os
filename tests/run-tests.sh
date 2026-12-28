@@ -156,6 +156,29 @@ run install_guard grep -q "d /run/archiso" installer/scripts/wmos-install.sh
 run live_prefix bash -c '! grep -rnE "/usr/local/(bin/(wmos|waymaker)|share/waymaker)" lib installer/src installer/scripts installer/data profile
 	[[ ! -e profile/airootfs/usr/local && -f profile/airootfs/usr/bin/waymaker-os-autostart ]]'
 
+# The live session waits for the driver of the graphics card: on the firmware's framebuffer
+# Waymaker quits when the driver comes. The functions are run as they are in the script.
+run live_gpu_wait bash -c '
+	set -euo pipefail
+	eval "$(sed -n "/^gpus_starting() {/,/^}/p; /^wait_for_gpu() {/,/^}/p" profile/airootfs/usr/bin/waymaker-os-autostart)"
+	d="$(mktemp -d)"; a="$d/a" b="$d/b"
+	udevadm() { :; }
+	mkdir -p "$a/net/driver" "$a/gpu" "$a/vm/driver" "$a/vm/virtio0/drm/card1" "$b/dead/driver"
+	echo 0x020000 >"$a/net/class"
+	for c in "$a/gpu" "$a/vm" "$b/dead"; do echo 0x030000 >"$c/class"; done
+	export WMOS_PCI_DIR="$a" WMOS_GPU_TRIES=20
+	[[ -z "$(gpus_starting)" ]]			# no driver: nothing to wait for
+	mkdir "$a/gpu/driver"
+	[[ "$(gpus_starting)" == gpu ]]			# taken, no card yet
+	(sleep 0.5; mkdir -p "$a/gpu/drm/card1") &
+	wait_for_gpu 2>"$d/err"
+	[[ -d "$a/gpu/drm/card1" && ! -s "$d/err" ]]
+	WMOS_PCI_DIR="$b" WMOS_GPU_TRIES=2
+	wait_for_gpu 2>"$d/err"				# never comes: goes on, and says so
+	grep -q "no display from: dead" "$d/err"
+	tail -n 3 profile/airootfs/usr/bin/waymaker-os-autostart | grep -qx wait_for_gpu
+'
+
 # Self-contained: only this tree, the package repositories and git.
 run self_contained bash -c '! grep -rnE "/home/[a-z]+/workspaces|(ROOT\}?|\.\.)/\.\./?(waymaker|wmaker|archinstall)" \
 	--include="*" lib installer/src installer/scripts installer/Makefile target qemu profile waymaker-os.sh
