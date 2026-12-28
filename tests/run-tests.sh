@@ -345,6 +345,22 @@ qemu_disk() {
 }
 run qemu_disk qemu_disk
 
+# The first i686 package is built with no local repository yet: pacman.conf names it only once
+# it has a database (one it cannot read fails every download, whatever the mirror).
+run i686_first_package bash -c '
+	source lib/build-waymaker.sh; source lib/build-i686.sh
+	d="$(mktemp -d)"; WMOS_WORK_DIR="$d/work" WMOS_REPO_DIR="$d/repo"
+	mkdir -p "$d/work" "$d/repo/i686"; echo https://m.example >"$d/work/mirrors-i686"
+	repo-add() { touch "$1"; ln -sf "${1##*/}" "${1%.tar.zst}"; }
+	index_local_repo i686
+	write_pacman_conf_i686 "$d/c" local
+	! grep -q waymaker-local "$d/c" && grep -q "^\[core\]" "$d/c" || exit 1
+	touch "$d/repo/i686/libdisplay-info-1-1-i686.pkg.tar.zst"
+	index_local_repo i686
+	write_pacman_conf_i686 "$d/c" local
+	grep -q "^\[waymaker-local\]" "$d/c"
+'
+
 # libwings is made again when its sources change, and only then.
 libwings_rebuilt() {
 	local d r=0

@@ -6,7 +6,8 @@ WMOS_BUILDER32_IMAGE="${WMOS_BUILDER32_IMAGE:-localhost/waymaker-os-builder32}"
 # lua last: an empty package that pulls lua54, not wanted where the others are built
 WMOS_I686_PACKAGES=(libdisplay-info libsodium zeromq fontconfig wlroots0.20 lua)
 
-# pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo. The mirrors are
+# pacman.conf of Arch Linux 32; $1: destination, $2: "local" to add our repo, once it has
+# something (the first package built has none to take from there). The mirrors are
 # in $WMOS_WORK_DIR/mirrorlist-i686, a file the downloader reorders when one is slow.
 write_pacman_conf_i686() {
 	local repo
@@ -14,7 +15,7 @@ write_pacman_conf_i686() {
 	{
 		printf '[options]\nHoldPkg = pacman glibc\nArchitecture = i686\nParallelDownloads = 8\n'
 		printf 'SigLevel = Required DatabaseOptional\nLocalFileSigLevel = Optional\n'
-		if [[ "${2:-}" == local ]]; then
+		if [[ "${2:-}" == local && -e "$WMOS_REPO_DIR/i686/waymaker-local.db" ]]; then
 			printf '[waymaker-local]\nSigLevel = Optional TrustAll\nServer = file://%s/i686\n' "$WMOS_REPO_DIR"
 		fi
 		for repo in core extra community; do
@@ -92,12 +93,15 @@ build_i686_dependencies() {
 	mkdir -p "$repo"
 	ensure_builder32_image
 	rank_mirrors_i686
-	write_pacman_conf_i686 "$WMOS_WORK_DIR/pacman-i686-build.conf" local
 	for pkg in "${WMOS_I686_PACKAGES[@]}"; do
 		stamp="$repo/.$pkg.$(sha256sum "$WMOS_ROOT/target/i686/$pkg/PKGBUILD" | cut -c1-16)"
 		[[ -e "$stamp" ]] && continue
 		log "Building $pkg for i686"
 		rm -f "$repo/$pkg"-*.pkg.tar.* "$repo/.$pkg."*
+		# those built before it are in the repository: newer than Arch Linux 32's
+		index_local_repo i686 >/dev/null
+		keep_mirror_order_i686
+		write_pacman_conf_i686 "$WMOS_WORK_DIR/pacman-i686-build.conf" local
 		# makepkg refuses root: use an unprivileged user inside the container.
 		run_i686 -s -- "$pkg" "$repo" "$WMOS_WORK_DIR/pacman-i686-build.conf" "$WMOS_WORK_DIR/mirrorlist-i686" <<'EOF'
 useradd -m build
@@ -128,7 +132,12 @@ cp ./*.pkg.tar.zst "$2/"
 EOF
 		touch "$stamp"
 	done
-	# the mirrors as the downloader left them: the slow ones last
+	keep_mirror_order_i686
+}
+
+# the mirrors as the downloader left them: the slow ones last
+keep_mirror_order_i686() {
+	[[ -f "$WMOS_WORK_DIR/mirrorlist-i686" ]] || return 0
 	sed -n 's|^Server = \(.*\)/\$arch/\$repo$|\1|p' "$WMOS_WORK_DIR/mirrorlist-i686" >"$WMOS_WORK_DIR/mirrors-i686.new"
 	if [[ -s "$WMOS_WORK_DIR/mirrors-i686.new" ]]; then
 		mv -f "$WMOS_WORK_DIR/mirrors-i686.new" "$WMOS_WORK_DIR/mirrors-i686"

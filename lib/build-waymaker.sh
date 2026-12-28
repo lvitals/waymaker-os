@@ -223,6 +223,17 @@ check_package_prefix() {
 	rm -rf "$tmp"
 }
 
+# The database of the local repository of arch $1, of the packages there are in it now; none
+# when there are none (pacman refuses a repository without its database).
+index_local_repo() {
+	local dir="$WMOS_REPO_DIR/$1" pkgs
+	need_cmd repo-add
+	rm -f "$dir"/waymaker-local.{db,files}*
+	pkgs=("$dir"/*.pkg.tar.zst)
+	[[ -e "${pkgs[0]}" ]] || return 0
+	repo-add "$dir/waymaker-local.db.tar.zst" "${pkgs[@]}"
+}
+
 # Build Waymaker with makepkg as a non-root user when possible.
 build_waymaker_package() {
 	local arch="$1"
@@ -275,11 +286,9 @@ build_waymaker_package() {
 	fi
 
 	check_package_prefix "$WMOS_REPO_DIR/$arch"
-	need_cmd repo-add
-	rm -f "$WMOS_REPO_DIR/$arch"/waymaker-local.{db,files}*
 	# Drop stale builds: the whole directory is shipped in the image.
 	find "$WMOS_REPO_DIR/$arch" -name "${pkgname}-*.pkg.tar.*" ! -path "$pkgfile" -delete
-	repo-add "$WMOS_REPO_DIR/$arch/waymaker-local.db.tar.zst" "$WMOS_REPO_DIR/$arch"/*.pkg.tar.zst
+	index_local_repo "$arch"
 	ensure_build_tree_owned "$WMOS_REPO_DIR/$arch"
 	log "Local package ready: $pkgfile"
 }

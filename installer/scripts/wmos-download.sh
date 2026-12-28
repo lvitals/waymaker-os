@@ -76,6 +76,11 @@ download_packages() {
 		keep_complete "$cache"
 		rm -f "$root/var/lib/pacman/db.lck" "$sync"/*.part
 		tail -n 5 "$log"
+		# a repository on this disk (file://) that is not there: no mirror has it
+		if grep -q '^error: failed retrieving file .* from disk' "$log"; then
+			log "A local repository cannot be read"
+			return 1
+		fi
 		log "Download attempt $try of $DOWNLOAD_TRIES did not finish"
 		demote_mirror
 	done
