@@ -31,6 +31,8 @@ xorg-xwayland
 accountsservice
 xdg-user-dirs
 xdg-utils
+# what programs ask for a file or the screen through: it starts Waymaker's own portals
+xdg-desktop-portal
 git
 bash-completion
 nano

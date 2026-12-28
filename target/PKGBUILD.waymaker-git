@@ -11,7 +11,8 @@ options=('!debug')
 depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'mesa' 'seatd' 'libsodium' 'libxcb' 'openssl')
 optdepends=('gnupg: GnuPG keys in wmkeys'
             'openssh: SSH keys in wmkeys'
-            'p11-kit: certificates in wmkeys')
+            'p11-kit: certificates in wmkeys'
+            'xdg-desktop-portal: file chooser and screen sharing in browsers and sandboxed programs')
 makedepends=('git' 'make' 'gcc')
 provides=('waymaker' 'libwings')
 conflicts=('waymaker')
