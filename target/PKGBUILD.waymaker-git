@@ -12,7 +12,10 @@ depends=('wlroots0.20' 'wayland' 'libxkbcommon' 'libinput' 'pixman' 'libdrm' 'me
 optdepends=('gnupg: GnuPG keys in wmkeys'
             'openssh: SSH keys in wmkeys'
             'p11-kit: certificates in wmkeys'
-            'xdg-desktop-portal: file chooser and screen sharing in browsers and sandboxed programs')
+            'libarchive: extract 7z, rar and zip in wmfiles'
+            'unzip: extract zip in wmfiles'
+            'xdg-desktop-portal: file chooser and screen sharing in browsers and sandboxed programs'
+            'zip: compress to zip in wmfiles')
 makedepends=('git' 'make' 'gcc')
 provides=('waymaker' 'libwings')
 conflicts=('waymaker')
