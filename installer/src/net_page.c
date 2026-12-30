@@ -412,7 +412,7 @@ void wmos_net_build(WMOSApp *app, WMBox *box)
 		b = wmos_toggle(box, WBTSwitch, "show_passwords", np.show_password, show_switched, NULL);
 		np.show_row = WMAddFormRow(box, "", b, True);
 		line = WMAddBoxRow(box, False);
-		np.radio = wmos_toggle(line, WBTSwitch, "net_radio", net_state()->radio, do_radio, NULL);
+		np.radio = wmos_toggle(line, WBTSlideSwitch, "net_radio", net_state()->radio, do_radio, NULL);
 		WMAddBoxWidget(line, np.radio, False, False);
 		np.hidden_button = wmos_toggle(line, WBTSwitch, "net_hidden", np.hidden, hidden_switched, NULL);
 		WMAddBoxWidget(line, np.hidden_button, False, False);

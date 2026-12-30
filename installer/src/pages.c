@@ -474,7 +474,7 @@ static void add_row(WMOSApp *app, WMBox *box, const WMOSField *f)
 		break;
 	}
 	case FieldSwitch:
-		row->widget = wmos_toggle(box, WBTSwitch, f->label, wmos_on(&app->cfg, f->key), switched, row);
+		row->widget = wmos_toggle(box, WBTSlideSwitch, f->label, wmos_on(&app->cfg, f->key), switched, row);
 		WMAddFormRow(box, "", row->widget, True);
 		break;
 	case FieldText:
