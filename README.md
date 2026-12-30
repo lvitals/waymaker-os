@@ -32,8 +32,15 @@ The default git ref is `main` (`--waymaker-ref` to override).
 - Arch Linux host as a regular user (no root/`sudo`; needs `/etc/subuid` entries)
 - `pacman`, `git`, `base-devel`, and either `podman` (rootless) or a recent `archiso`
   (picked automatically; force with `WMOS_ISO_BACKEND=host|podman`)
-- For tests: `qemu-system-x86_64` (and `qemu-system-i386` for 32-bit boots)
+- For tests and QEMU: `qemu-desktop` (64-bit and 32-bit boots), `jq` and `edk2-ovmf` (UEFI boots)
+- For `--deploy` and `--deploy-waymaker`: `github-cli`, logged in (`gh auth login`)
 - Network access to Arch mirrors and GitHub
+
+Everything at once:
+
+```bash
+sudo pacman -S --needed git base-devel podman reflector qemu-desktop jq edk2-ovmf github-cli
+```
 
 Before downloading, mirrors are ranked by speed with `reflector` (or `rankmirrors`),
 from the host or the builder container. The ranking is reused for 24h;
