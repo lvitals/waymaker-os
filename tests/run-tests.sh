@@ -49,6 +49,8 @@ run packages_connection_editor bash -c 'grep -qx nm-connection-editor profile/pa
 run target_pkgs test -f target/packages.waymaker
 # without it nothing starts Waymaker's portals: no file chooser, no screen shared in the browsers
 run packages_portal bash -c 'for f in target/packages.waymaker profile/packages.x86_64 profile/packages.i686; do grep -qx xdg-desktop-portal "$f" || exit 1; done'
+# without it wmfiles shows no drives
+run packages_udisks2 bash -c 'for f in target/packages.waymaker profile/packages.x86_64 profile/packages.i686; do grep -qx udisks2 "$f" || exit 1; done'
 chmod +x waymaker-os.sh tests/run-tests.sh installer/scripts/*.sh qemu/run-qemu.sh \
 	profile/airootfs/usr/bin/* 2>/dev/null || true
 run install_script test -x installer/scripts/wmos-install.sh

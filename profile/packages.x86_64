@@ -77,6 +77,8 @@ libsodium
 xorg-xwayland
 # what programs ask for a file or the screen through: it starts Waymaker's own portals
 xdg-desktop-portal
+# the disks in wmfiles: without it no USB drive is shown
+udisks2
 noto-fonts
 ttf-dejavu
 # Japanese: the installer is in it too

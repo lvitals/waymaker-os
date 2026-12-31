@@ -33,6 +33,8 @@ xdg-user-dirs
 xdg-utils
 # what programs ask for a file or the screen through: it starts Waymaker's own portals
 xdg-desktop-portal
+# the disks in wmfiles: without it no USB drive is shown
+udisks2
 git
 bash-completion
 nano
