@@ -16,6 +16,8 @@ pipewire
 pipewire-alsa
 pipewire-pulse
 wireplumber
+# the voices of the sound test in WPrefs: without it the test is silent
+sound-theme-freedesktop
 noto-fonts
 ttf-dejavu
 wayland

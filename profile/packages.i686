@@ -74,6 +74,8 @@ pipewire
 pipewire-alsa
 pipewire-pulse
 wireplumber
+# the voices of the sound test in WPrefs: without it the test is silent
+sound-theme-freedesktop
 
 # Names, descriptions and icons of the programs (the installer lists them)
 archlinux-appstream-data
